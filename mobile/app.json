@@ -20,6 +20,40 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for on-device transcription.",
+          "speechRecognitionPermission": "Allow $(PRODUCT_NAME) to transcribe speech."
+        }
+      ],
+      "expo-font",
+      "expo-asset",
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsAttachmentsWithMaxCount": 10,
+              "supportsFileWithMaxCount": 10,
+              "supportsImageWithMaxCount": 10,
+              "supportsMovieWithMaxCount": 10,
+              "supportsText": true,
+              "supportsWebPageWithMaxCount": 10,
+              "supportsWebUrlWithMaxCount": 10
+            }
+          }
+        }
+      ]
+    ]
   }
 }

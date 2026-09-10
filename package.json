@@ -9,7 +9,10 @@
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
     "supabase:status": "supabase status",
-    "supabase:reset": "supabase db reset"
+    "supabase:reset": "supabase db reset",
+    "supabase:functions": "supabase functions serve transcribe-audio --env-file supabase/.env.local",
+    "mobile:ios:device": "npm --prefix mobile run ios:device",
+    "mobile:start": "npm --prefix mobile run start:dev-client"
   },
   "private": true,
   "devDependencies": {

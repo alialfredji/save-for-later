@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient } from '@supabase/supabase-js';
+import { fetch as expoFetch } from 'expo/fetch';
+import { File } from 'expo-file-system';
 import 'react-native-url-polyfill/auto';
 
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -60,10 +62,14 @@ export async function getSavedItems() {
 }
 
 export async function createSavedItem(text) {
+  return createSavedPayload({ text });
+}
+
+export async function createSavedPayload(payload) {
   const session = await ensureSession();
   const { data, error } = await supabase
     .from('saved_items')
-    .insert({ user_id: session.user.id, payload: { text } })
+    .insert({ user_id: session.user.id, payload })
     .select('id, created_at, payload')
     .single();
 
@@ -72,6 +78,38 @@ export async function createSavedItem(text) {
   }
 
   return data;
+}
+
+export async function transcribeAudio(uri) {
+  const session = await ensureSession();
+  const audioFile = new File(uri);
+  const formData = new FormData();
+
+  if (!audioFile.exists || audioFile.size === 0) {
+    throw new Error('The recording could not be read.');
+  }
+
+  formData.append('file', audioFile);
+
+  const response = await expoFetch(
+    `${supabaseUrl}/functions/v1/transcribe-audio`,
+    {
+      method: 'POST',
+      headers: {
+        apikey: supabasePublishableKey,
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: formData,
+    },
+  );
+
+  const result = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    throw new Error(result?.error || 'Cloud transcription failed.');
+  }
+
+  return result?.text?.trim() || '';
 }
 
 export async function checkSupabaseConnection() {

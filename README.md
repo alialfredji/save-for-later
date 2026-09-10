@@ -5,6 +5,8 @@
 - Node.js
 - Docker Desktop, OrbStack, Podman, Colima, or Rancher Desktop
 - About 7 GB of available RAM for the local Supabase stack
+- Xcode and an iPhone with Developer Mode enabled for native transcription tests
+- A Groq API key for optional cloud transcription
 
 ## Mobile
 
@@ -12,6 +14,19 @@
 cd mobile
 npm install
 npm start
+```
+
+Voice transcription uses native modules and does not work in Expo Go. The
+complete architecture, local setup, test checklist, and troubleshooting guide is
+in [Voice transcription](docs/transcription.md).
+
+For the first native build:
+
+```bash
+cd mobile
+npx expo prebuild --platform ios
+cd ..
+npm run mobile:ios:device
 ```
 
 ```bash
@@ -35,27 +50,27 @@ Tap **Add new**, write enough text to scroll, use **Tab**, save, then close and
 reopen the app. The saved item should still be listed. Pull down on the list to
 reload it from Supabase.
 
-### Test on a physical phone with Expo Go
+### Test on a physical iPhone
 
-Install Expo Go from the App Store or Play Store. Put the phone and computer on
-the same Wi-Fi network, then get the computer's LAN address:
+Put the phone and computer on the same Wi-Fi network, then get the computer's
+LAN address:
 
 ```bash
 ipconfig getifaddr en0
 ```
 
 In `mobile/.env.local`, replace `127.0.0.1` in `EXPO_PUBLIC_SUPABASE_URL` with
-that address. Then run:
+that address. Install the development build once with
+`npm run mobile:ios:device`. For later JavaScript-only changes, run:
 
 ```bash
-cd mobile
-npx expo start --lan
+npm run mobile:start
 ```
 
-Scan the QR code with the iPhone Camera app or Expo Go on Android. Keep the
-local Supabase stack and the Expo process running while testing. To test against
-a hosted Supabase project instead, use its URL and publishable key and enable
-anonymous sign-ins in the project's Authentication settings.
+Open the installed development app. Keep the local Supabase stack, Edge Function,
+and Expo process running while testing. Rebuild after changing native dependencies
+or permissions. See [Voice transcription](docs/transcription.md) for the complete
+workflow.
 
 ## Supabase locally
 
@@ -67,6 +82,30 @@ npm run supabase:start
 ```
 
 Studio: http://localhost:55323
+
+### Query the local database
+
+For a graphical interface, open [Supabase Studio](http://localhost:55323) and
+use the Table Editor or SQL Editor.
+
+To open an interactive PostgreSQL shell:
+
+```bash
+rtk proxy psql "postgresql://postgres:postgres@127.0.0.1:55322/postgres"
+```
+
+For example:
+
+```sql
+select * from public.saved_items limit 20;
+```
+
+Run a query directly from the terminal with `-c`:
+
+```bash
+rtk proxy psql "postgresql://postgres:postgres@127.0.0.1:55322/postgres" \
+  -c "select * from public.saved_items limit 20;"
+```
 
 ```bash
 npm run supabase:status
@@ -101,3 +140,14 @@ npx supabase functions deploy my-function
 ```
 
 Commit `supabase/config.toml`, `supabase/migrations/`, `supabase/functions/`, and `supabase/seed.sql` when those files exist. Do not commit local secrets.
+
+### Groq Cloud transcription
+
+The mobile app sends cloud recordings to the authenticated `transcribe-audio`
+Edge Function. See [Voice transcription](docs/transcription.md) for local setup.
+When moving to hosted Supabase, keep the Groq key on the server and deploy:
+
+```bash
+npx supabase secrets set GROQ_API_KEY=YOUR_GROQ_API_KEY
+npx supabase functions deploy transcribe-audio
+```
