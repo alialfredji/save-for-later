@@ -20,6 +20,43 @@ npm run android
 npm run web
 ```
 
+### Test saved items
+
+Start Supabase, apply migrations, and open the iOS simulator:
+
+```bash
+npm run supabase:start
+npx supabase migration up
+cd mobile
+npm run ios
+```
+
+Tap **Add new**, write enough text to scroll, use **Tab**, save, then close and
+reopen the app. The saved item should still be listed. Pull down on the list to
+reload it from Supabase.
+
+### Test on a physical phone with Expo Go
+
+Install Expo Go from the App Store or Play Store. Put the phone and computer on
+the same Wi-Fi network, then get the computer's LAN address:
+
+```bash
+ipconfig getifaddr en0
+```
+
+In `mobile/.env.local`, replace `127.0.0.1` in `EXPO_PUBLIC_SUPABASE_URL` with
+that address. Then run:
+
+```bash
+cd mobile
+npx expo start --lan
+```
+
+Scan the QR code with the iPhone Camera app or Expo Go on Android. Keep the
+local Supabase stack and the Expo process running while testing. To test against
+a hosted Supabase project instead, use its URL and publishable key and enable
+anonymous sign-ins in the project's Authentication settings.
+
 ## Supabase locally
 
 Run from the project root:
