@@ -51,7 +51,7 @@ export async function getSavedItems() {
 
   const { data, error } = await supabase
     .from('saved_items')
-    .select('id, created_at, payload')
+    .select('id, created_at, updated_at, payload, tags')
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -70,7 +70,7 @@ export async function createSavedPayload(payload) {
   const { data, error } = await supabase
     .from('saved_items')
     .insert({ user_id: session.user.id, payload })
-    .select('id, created_at, payload')
+    .select('id, created_at, updated_at, payload, tags')
     .single();
 
   if (error) {
@@ -78,6 +78,41 @@ export async function createSavedPayload(payload) {
   }
 
   return data;
+}
+
+export async function updateSavedItem(item, { text, tags }) {
+  await ensureSession();
+
+  const updates = {};
+  if (text !== undefined) {
+    updates.payload = { ...item.payload, text };
+  }
+  if (tags !== undefined) {
+    updates.tags = tags;
+  }
+
+  const { data, error } = await supabase
+    .from('saved_items')
+    .update(updates)
+    .eq('id', item.id)
+    .select('id, created_at, updated_at, payload, tags')
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return data;
+}
+
+export async function deleteSavedItem(id) {
+  await ensureSession();
+
+  const { error } = await supabase.from('saved_items').delete().eq('id', id);
+
+  if (error) {
+    throw error;
+  }
 }
 
 export async function transcribeAudio(uri) {

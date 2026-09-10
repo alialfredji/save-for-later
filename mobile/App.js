@@ -20,6 +20,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -30,8 +31,10 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import {
   createSavedPayload,
   createSavedItem,
+  deleteSavedItem,
   getSavedItems,
   transcribeAudio,
+  updateSavedItem,
 } from './lib/supabase';
 import { buildShareCapture } from './lib/share-capture';
 
@@ -101,25 +104,42 @@ function speechRecognitionError(error) {
   };
 }
 
-function NotePreview({ item }) {
-  const text = item.payload?.text?.trim() || 'Untitled';
-  const date = new Date(item.created_at).toLocaleDateString(undefined, {
+function formatNoteDate(value) {
+  return new Date(value).toLocaleDateString(undefined, {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+function NotePreview({ item, onPress }) {
+  const text = item.payload?.text?.trim() || 'Untitled';
+  const tags = item.tags || [];
 
   return (
-    <View style={styles.noteCard}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Open note: ${text}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.noteCard,
+        pressed && styles.noteCardPressed,
+      ]}
+    >
       <Text style={styles.noteText} numberOfLines={4}>
         {text}
       </Text>
-      <Text style={styles.noteDate}>{date}</Text>
-    </View>
+      {tags.length > 0 && (
+        <Text ellipsizeMode="tail" numberOfLines={1} style={styles.noteTags}>
+          {tags.map((tag) => `#${tag}`).join('  ')}
+        </Text>
+      )}
+      <Text style={styles.noteDate}>{formatNoteDate(item.created_at)}</Text>
+    </Pressable>
   );
 }
 
-function HomeScreen({ items, loading, error, onAdd, onRefresh }) {
+function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
   return (
     <SafeAreaView
       style={styles.screen}
@@ -149,7 +169,9 @@ function HomeScreen({ items, loading, error, onAdd, onRefresh }) {
         <FlatList
           data={items}
           keyExtractor={(item) => String(item.id)}
-          renderItem={({ item }) => <NotePreview item={item} />}
+          renderItem={({ item }) => (
+            <NotePreview item={item} onPress={() => onOpen(item)} />
+          )}
           contentContainerStyle={
             items.length === 0 ? styles.emptyList : styles.list
           }
@@ -171,16 +193,238 @@ function HomeScreen({ items, loading, error, onAdd, onRefresh }) {
   );
 }
 
-function EditorScreen({ onClose, onSaved }) {
-  const [text, setText] = useState('');
-  const [selection, setSelection] = useState({ start: 0, end: 0 });
+function DetailScreen({ item, onBack, onDelete, onEdit, onUpdate }) {
+  const [addingTag, setAddingTag] = useState(false);
+  const [tagText, setTagText] = useState('');
+  const [savingTag, setSavingTag] = useState(false);
+  const tags = item.tags || [];
+  const text = item.payload?.text?.trim() || 'Untitled';
+
+  const saveTags = async (nextTags) => {
+    setSavingTag(true);
+    try {
+      const updatedItem = await updateSavedItem(item, { tags: nextTags });
+      onUpdate(updatedItem);
+      return true;
+    } catch (saveError) {
+      Alert.alert('Could not update tags', saveError.message);
+      return false;
+    } finally {
+      setSavingTag(false);
+    }
+  };
+
+  const addTag = async () => {
+    const tag = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+    if (!tag || savingTag) {
+      return;
+    }
+
+    if (
+      tags.some((currentTag) => currentTag.toLowerCase() === tag.toLowerCase())
+    ) {
+      setTagText('');
+      setAddingTag(false);
+      return;
+    }
+
+    if (await saveTags([...tags, tag])) {
+      setTagText('');
+      setAddingTag(false);
+    }
+  };
+
+  const removeTag = async (tag) => {
+    if (savingTag) {
+      return;
+    }
+    await saveTags(tags.filter((currentTag) => currentTag !== tag));
+  };
+
+  const confirmDelete = () => {
+    Alert.alert('Delete note?', 'This note will be permanently deleted.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await deleteSavedItem(item.id);
+            onDelete(item.id);
+          } catch (deleteError) {
+            Alert.alert('Could not delete', deleteError.message);
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <SafeAreaView
+      style={styles.screen}
+      edges={['top', 'right', 'bottom', 'left']}
+    >
+      <View style={styles.detailHeader}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Back to saved items"
+          hitSlop={10}
+          onPress={onBack}
+          style={({ pressed }) => [
+            styles.detailIconButton,
+            pressed && styles.buttonPressed,
+          ]}
+        >
+          <Ionicons color="#333330" name="chevron-back" size={24} />
+        </Pressable>
+        <Text style={styles.detailTitle}>Note</Text>
+        <View style={styles.detailActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Edit note"
+            hitSlop={8}
+            onPress={onEdit}
+            style={({ pressed }) => [
+              styles.detailIconButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#333330" name="pencil-outline" size={21} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Delete note"
+            hitSlop={8}
+            onPress={confirmDelete}
+            style={({ pressed }) => [
+              styles.detailIconButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#a63d36" name="trash-outline" size={21} />
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.tagArea}>
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.tagRow}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add tag"
+            disabled={savingTag}
+            onPress={() => setAddingTag(true)}
+            style={({ pressed }) => [
+              styles.addTagButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#52524f" name="add" size={18} />
+          </Pressable>
+          {tags.map((tag) => (
+            <Pressable
+              key={tag}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${tag} tag`}
+              disabled={savingTag}
+              onPress={() => removeTag(tag)}
+              style={({ pressed }) => [
+                styles.tagChip,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Text numberOfLines={1} style={styles.tagChipText}>
+                #{tag}
+              </Text>
+              <Ionicons color="#777773" name="close" size={14} />
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        {addingTag && (
+          <View style={styles.tagInputRow}>
+            <TextInput
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+              maxLength={32}
+              onChangeText={setTagText}
+              onSubmitEditing={addTag}
+              placeholder="Tag name"
+              placeholderTextColor="#a3a3a0"
+              returnKeyType="done"
+              style={styles.tagInput}
+              value={tagText}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Cancel adding tag"
+              hitSlop={8}
+              onPress={() => {
+                setAddingTag(false);
+                setTagText('');
+              }}
+              style={({ pressed }) => [
+                styles.smallIconButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons color="#777773" name="close" size={19} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Save tag"
+              disabled={!tagText.trim() || savingTag}
+              hitSlop={8}
+              onPress={addTag}
+              style={({ pressed }) => [
+                styles.smallIconButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons
+                color={!tagText.trim() || savingTag ? '#b5b5b1' : '#333330'}
+                name="checkmark"
+                size={20}
+              />
+            </Pressable>
+          </View>
+        )}
+      </View>
+
+      <ScrollView contentContainerStyle={styles.detailContent}>
+        <Text selectable style={styles.detailText}>
+          {text}
+        </Text>
+        <Text style={styles.detailDate}>
+          Updated {formatNoteDate(item.updated_at || item.created_at)}
+        </Text>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+function EditorScreen({ item, onClose, onSaved }) {
+  const initialText = item?.payload?.text || '';
+  const [text, setText] = useState(initialText);
+  const [selection, setSelection] = useState({
+    start: initialText.length,
+    end: initialText.length,
+  });
   const [saving, setSaving] = useState(false);
   const [recordingStatus, setRecordingStatus] = useState('idle');
   const [recordingMode, setRecordingMode] = useState(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const inputRef = useRef(null);
-  const textRef = useRef('');
-  const selectionRef = useRef({ start: 0, end: 0 });
+  const textRef = useRef(initialText);
+  const selectionRef = useRef({
+    start: initialText.length,
+    end: initialText.length,
+  });
   const inputFocusedRef = useRef(true);
   const recordingModeRef = useRef(null);
   const cancelingRef = useRef(false);
@@ -494,8 +738,10 @@ function EditorScreen({ onClose, onSaved }) {
 
     setSaving(true);
     try {
-      const item = await createSavedItem(text);
-      onSaved(item);
+      const savedItem = item
+        ? await updateSavedItem(item, { text })
+        : await createSavedItem(text);
+      onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
       Alert.alert('Could not save', saveError.message);
@@ -707,6 +953,7 @@ function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
 export default function App() {
   const [screen, setScreen] = useState('home');
   const [items, setItems] = useState([]);
+  const [selectedItemId, setSelectedItemId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const savingShareRef = useRef(false);
@@ -784,8 +1031,38 @@ export default function App() {
     sharedPayloads,
   ]);
 
-  const handleSaved = (item) => {
-    setItems((current) => [item, ...current]);
+  const selectedItem = items.find((item) => item.id === selectedItemId);
+
+  const replaceItem = (updatedItem) => {
+    setItems((current) =>
+      current.map((item) => (item.id === updatedItem.id ? updatedItem : item)),
+    );
+  };
+
+  const handleSaved = (savedItem) => {
+    if (selectedItemId === null) {
+      setItems((current) => [savedItem, ...current]);
+      setScreen('home');
+      return;
+    }
+
+    replaceItem(savedItem);
+    setScreen('detail');
+  };
+
+  const openItem = (item) => {
+    setSelectedItemId(item.id);
+    setScreen('detail');
+  };
+
+  const addItem = () => {
+    setSelectedItemId(null);
+    setScreen('editor');
+  };
+
+  const deleteItem = (id) => {
+    setItems((current) => current.filter((item) => item.id !== id));
+    setSelectedItemId(null);
     setScreen('home');
   };
 
@@ -796,11 +1073,24 @@ export default function App() {
           items={items}
           loading={loading}
           error={error}
-          onAdd={() => setScreen('editor')}
+          onAdd={addItem}
+          onOpen={openItem}
           onRefresh={loadItems}
         />
+      ) : screen === 'detail' && selectedItem ? (
+        <DetailScreen
+          item={selectedItem}
+          onBack={() => setScreen('home')}
+          onDelete={deleteItem}
+          onEdit={() => setScreen('editor')}
+          onUpdate={replaceItem}
+        />
       ) : (
-        <EditorScreen onClose={() => setScreen('home')} onSaved={handleSaved} />
+        <EditorScreen
+          item={selectedItem}
+          onClose={() => setScreen(selectedItem ? 'detail' : 'home')}
+          onSaved={handleSaved}
+        />
       )}
     </SafeAreaProvider>
   );
@@ -859,6 +1149,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#ffffff',
     padding: 16,
   },
+  noteCardPressed: {
+    backgroundColor: '#f4f4f2',
+  },
   noteText: {
     color: '#262626',
     fontSize: 16,
@@ -868,6 +1161,12 @@ const styles = StyleSheet.create({
     color: '#8a8a86',
     fontSize: 12,
     marginTop: 12,
+  },
+  noteTags: {
+    color: '#656560',
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: 10,
   },
   emptyState: {
     flex: 1,
@@ -887,6 +1186,111 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginTop: 6,
     textAlign: 'center',
+  },
+  detailHeader: {
+    minHeight: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#dededb',
+    paddingHorizontal: 8,
+  },
+  detailTitle: {
+    position: 'absolute',
+    left: 88,
+    right: 88,
+    color: '#333330',
+    fontSize: 16,
+    fontWeight: '650',
+    textAlign: 'center',
+  },
+  detailActions: {
+    flexDirection: 'row',
+  },
+  detailIconButton: {
+    width: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tagArea: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e5e5e2',
+  },
+  tagRow: {
+    minHeight: 50,
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+  },
+  addTagButton: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+  },
+  tagChip: {
+    maxWidth: 180,
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: '#ededeb',
+    paddingLeft: 10,
+    paddingRight: 7,
+  },
+  tagChipText: {
+    flexShrink: 1,
+    color: '#555551',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  tagInputRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingBottom: 8,
+  },
+  tagInput: {
+    flex: 1,
+    height: 38,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    borderRadius: 10,
+    backgroundColor: '#ffffff',
+    color: '#262626',
+    fontSize: 15,
+    paddingHorizontal: 11,
+  },
+  smallIconButton: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailContent: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    paddingTop: 22,
+    paddingBottom: 32,
+  },
+  detailText: {
+    flex: 1,
+    color: '#262626',
+    fontSize: 18,
+    lineHeight: 28,
+  },
+  detailDate: {
+    color: '#8a8a86',
+    fontSize: 12,
+    marginTop: 28,
   },
   editor: {
     flex: 1,
