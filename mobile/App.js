@@ -32,11 +32,14 @@ import {
   createSavedPayload,
   createSavedItem,
   deleteSavedItem,
-  getSavedItems,
-  transcribeAudio,
+  initializeLocalFirstSync,
+  refreshSavedItems,
+  stopLocalFirstSync,
+  subscribeSavedItems,
   updateSavedItem,
-} from './lib/supabase';
+} from './lib/local-first';
 import { buildShareCapture } from './lib/share-capture';
+import { transcribeAudio } from './lib/supabase';
 
 const editorAccessoryId = 'note-editor-accessory';
 
@@ -115,6 +118,7 @@ function formatNoteDate(value) {
 function NotePreview({ item, onPress }) {
   const text = item.payload?.text?.trim() || 'Untitled';
   const tags = item.tags || [];
+  const isSynced = item._syncStatus === 'synced';
 
   return (
     <Pressable
@@ -134,7 +138,24 @@ function NotePreview({ item, onPress }) {
           {tags.map((tag) => `#${tag}`).join('  ')}
         </Text>
       )}
-      <Text style={styles.noteDate}>{formatNoteDate(item.created_at)}</Text>
+      <View style={styles.noteMeta}>
+        <Text style={styles.noteDate}>{formatNoteDate(item.created_at)}</Text>
+        <View
+          accessibilityLabel={
+            isSynced ? 'Synced with cloud' : 'Waiting to sync'
+          }
+          accessibilityRole="text"
+          style={styles.syncStatus}
+        >
+          <View
+            style={[
+              styles.syncDot,
+              isSynced ? styles.syncDotSynced : styles.syncDotPending,
+            ]}
+          />
+          <Text style={styles.syncText}>{isSynced ? 'Synced' : 'Pending'}</Text>
+        </View>
+      </View>
     </Pressable>
   );
 }
@@ -168,7 +189,7 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
       ) : (
         <FlatList
           data={items}
-          keyExtractor={(item) => String(item.id)}
+          keyExtractor={(item) => item._localId}
           renderItem={({ item }) => (
             <NotePreview item={item} onPress={() => onOpen(item)} />
           )}
@@ -249,8 +270,8 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onUpdate }) {
         style: 'destructive',
         onPress: async () => {
           try {
-            await deleteSavedItem(item.id);
-            onDelete(item.id);
+            await deleteSavedItem(item);
+            onDelete(item._localId);
           } catch (deleteError) {
             Alert.alert('Could not delete', deleteError.message);
           }
@@ -969,7 +990,7 @@ export default function App() {
     setLoading(true);
     setError('');
     try {
-      setItems(await getSavedItems());
+      await refreshSavedItems();
     } catch (loadError) {
       setError(loadError.message);
     } finally {
@@ -979,8 +1000,13 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    const unsubscribe = subscribeSavedItems((savedItems) => {
+      if (active) {
+        setItems(savedItems);
+      }
+    });
 
-    getSavedItems()
+    initializeLocalFirstSync()
       .then((savedItems) => {
         if (active) {
           setItems(savedItems);
@@ -999,6 +1025,8 @@ export default function App() {
 
     return () => {
       active = false;
+      unsubscribe();
+      stopLocalFirstSync();
     };
   }, []);
 
@@ -1015,8 +1043,7 @@ export default function App() {
     });
 
     createSavedPayload(payload)
-      .then((item) => {
-        setItems((current) => [item, ...current]);
+      .then(() => {
         clearSharedPayloads();
       })
       .catch((saveError) => {
@@ -1031,17 +1058,18 @@ export default function App() {
     sharedPayloads,
   ]);
 
-  const selectedItem = items.find((item) => item.id === selectedItemId);
+  const selectedItem = items.find((item) => item._localId === selectedItemId);
 
   const replaceItem = (updatedItem) => {
     setItems((current) =>
-      current.map((item) => (item.id === updatedItem.id ? updatedItem : item)),
+      current.map((item) =>
+        item._localId === updatedItem._localId ? updatedItem : item,
+      ),
     );
   };
 
   const handleSaved = (savedItem) => {
     if (selectedItemId === null) {
-      setItems((current) => [savedItem, ...current]);
       setScreen('home');
       return;
     }
@@ -1051,7 +1079,7 @@ export default function App() {
   };
 
   const openItem = (item) => {
-    setSelectedItemId(item.id);
+    setSelectedItemId(item._localId);
     setScreen('detail');
   };
 
@@ -1160,7 +1188,32 @@ const styles = StyleSheet.create({
   noteDate: {
     color: '#8a8a86',
     fontSize: 12,
+  },
+  noteMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 12,
+  },
+  syncStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  syncDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  syncDotSynced: {
+    backgroundColor: '#2f8f4e',
+  },
+  syncDotPending: {
+    backgroundColor: '#d64545',
+  },
+  syncText: {
+    color: '#8a8a86',
+    fontSize: 12,
   },
   noteTags: {
     color: '#656560',
