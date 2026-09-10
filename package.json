@@ -2,6 +2,10 @@
   "name": "2026-mobile-application",
   "version": "1.0.0",
   "scripts": {
+    "lint": "npm --prefix mobile run lint",
+    "format": "npm --prefix mobile run format",
+    "format:check": "npm --prefix mobile run format:check",
+    "check": "npm --prefix mobile run check",
     "supabase:start": "supabase start",
     "supabase:stop": "supabase stop",
     "supabase:status": "supabase status",

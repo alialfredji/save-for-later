@@ -42,6 +42,10 @@ npm run supabase:stop
 
 Use the local API URL and keys shown by `npm run supabase:status` in the mobile app's local environment file.
 
+Copy `mobile/.env.example` to `mobile/.env.local`, then set the project URL and
+publishable key. Never put the Supabase secret key in the mobile app. For a
+physical device, replace `127.0.0.1` with your computer's LAN IP address.
+
 ## Link and push to hosted Supabase
 
 Create a hosted project and copy its project reference, then run:
