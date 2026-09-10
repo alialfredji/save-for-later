@@ -103,7 +103,7 @@ async function publishAction(action) {
 
   return publishUpdate(
     { ...action.item, id: cloudId },
-    { text: action.item.payload?.text, tags: action.item.tags },
+    { payload: action.item.payload, tags: action.item.tags },
   );
 }
 
@@ -299,13 +299,18 @@ export function createSavedItem(text) {
   return createSavedPayload({ text });
 }
 
-export async function updateSavedItem(item, { text, tags }) {
+export async function updateSavedItem(item, { text, tags, payload }) {
   await loadLocalState();
   return saveLocalItem(
     {
       ...item,
       updated_at: new Date().toISOString(),
-      payload: text === undefined ? item.payload : { ...item.payload, text },
+      payload:
+        payload === undefined
+          ? text === undefined
+            ? item.payload
+            : { ...item.payload, text }
+          : payload,
       tags: tags === undefined ? item.tags : tags,
     },
     'update',

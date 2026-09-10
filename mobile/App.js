@@ -15,6 +15,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   InputAccessoryView,
   Keyboard,
   KeyboardAvoidingView,
@@ -38,6 +39,12 @@ import {
   subscribeSavedItems,
   updateSavedItem,
 } from './lib/local-first';
+import {
+  buildManualYouTubeCapture,
+  isPendingCaptureItem,
+  retryCapturePayload,
+  runCaptureEnrichment,
+} from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
 import { transcribeAudio } from './lib/supabase';
 
@@ -119,6 +126,7 @@ function NotePreview({ item, onPress }) {
   const text = item.payload?.text?.trim() || 'Untitled';
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
+  const enrichmentState = item.payload?.jobs?.enrichment?.state;
 
   return (
     <Pressable
@@ -133,6 +141,11 @@ function NotePreview({ item, onPress }) {
       <Text style={styles.noteText} numberOfLines={4}>
         {text}
       </Text>
+      {enrichmentState && (
+        <Text style={styles.enrichmentState}>
+          Context: {enrichmentState.replace('_', ' ')}
+        </Text>
+      )}
       {tags.length > 0 && (
         <Text ellipsizeMode="tail" numberOfLines={1} style={styles.noteTags}>
           {tags.map((tag) => `#${tag}`).join('  ')}
@@ -214,7 +227,105 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
   );
 }
 
-function DetailScreen({ item, onBack, onDelete, onEdit, onUpdate }) {
+function CapturedContext({ payload }) {
+  if (payload?.kind !== 'share_capture') {
+    return null;
+  }
+
+  const job = payload.jobs?.enrichment;
+  const content = payload.content;
+  const media = payload.media || [];
+  const transcript = payload.transcript;
+
+  return (
+    <View style={styles.contextArea}>
+      <Text style={styles.contextHeading}>All captured context</Text>
+      <Text selectable style={styles.contextMeta}>
+        Enrichment: {job?.state || 'not scheduled'}
+        {job?.attempts ? ` · ${job.attempts} attempt(s)` : ''}
+        {job?.error?.message ? `\nError: ${job.error.message}` : ''}
+      </Text>
+
+      {content && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Extracted content</Text>
+          <Text selectable style={styles.contextText}>
+            {[
+              content.title,
+              content.author ? `Author: ${content.author}` : null,
+              content.publishedAt ? `Published: ${content.publishedAt}` : null,
+              content.durationSeconds
+                ? `Duration: ${content.durationSeconds}s`
+                : null,
+              Object.keys(content.stats || {}).length
+                ? `Stats: ${JSON.stringify(content.stats)}`
+                : null,
+              content.body,
+            ]
+              .filter(Boolean)
+              .join('\n\n')}
+          </Text>
+        </View>
+      )}
+
+      {media.length > 0 && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Media ({media.length})</Text>
+          {media.map((entry, index) => (
+            <View key={`${entry.remoteUrl}-${index}`} style={styles.mediaItem}>
+              {entry.remoteUrl && (
+                <Image
+                  accessibilityLabel={entry.altText || `Media ${index + 1}`}
+                  resizeMode="contain"
+                  source={{ uri: entry.remoteUrl }}
+                  style={styles.contextImage}
+                />
+              )}
+              <Text selectable style={styles.contextUrl}>
+                {entry.kind} #{index + 1}\n{entry.remoteUrl}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {transcript && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>
+            Transcript · {transcript.state}
+          </Text>
+          <Text selectable style={styles.contextText}>
+            {transcript.text || transcript.reason || 'No transcript text.'}
+          </Text>
+        </View>
+      )}
+
+      {(payload.relations || []).length > 0 && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Related items</Text>
+          <Text selectable style={styles.contextCode}>
+            {JSON.stringify(
+              payload.related_items?.length
+                ? payload.related_items
+                : payload.relations,
+              null,
+              2,
+            )}
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.contextSection}>
+        <Text style={styles.contextLabel}>Raw structured payload</Text>
+        <Text selectable style={styles.contextCode}>
+          {JSON.stringify(payload, null, 2)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
   const [savingTag, setSavingTag] = useState(false);
@@ -421,6 +532,19 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onUpdate }) {
         <Text selectable style={styles.detailText}>
           {text}
         </Text>
+        {item.payload?.jobs?.enrichment?.state === 'failed' && (
+          <Pressable
+            accessibilityRole="button"
+            onPress={onRetry}
+            style={({ pressed }) => [
+              styles.retryButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Text style={styles.retryButtonText}>Retry YouTube context</Text>
+          </Pressable>
+        )}
+        <CapturedContext payload={item.payload} />
         <Text style={styles.detailDate}>
           Updated {formatNoteDate(item.updated_at || item.created_at)}
         </Text>
@@ -759,9 +883,12 @@ function EditorScreen({ item, onClose, onSaved }) {
 
     setSaving(true);
     try {
+      const manualCapture = item ? null : buildManualYouTubeCapture(text);
       const savedItem = item
         ? await updateSavedItem(item, { text })
-        : await createSavedItem(text);
+        : manualCapture
+          ? await createSavedPayload(manualCapture)
+          : await createSavedItem(text);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
@@ -978,6 +1105,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const savingShareRef = useRef(false);
+  const enrichingShareRef = useRef(new Set());
   const {
     clearSharedPayloads,
     error: incomingShareError,
@@ -1058,6 +1186,26 @@ export default function App() {
     sharedPayloads,
   ]);
 
+  useEffect(() => {
+    const item = items.find(
+      (candidate) =>
+        isPendingCaptureItem(candidate) &&
+        !enrichingShareRef.current.has(candidate._localId),
+    );
+    if (!item) {
+      return;
+    }
+
+    enrichingShareRef.current.add(item._localId);
+    runCaptureEnrichment(item, updateSavedItem)
+      .catch((enrichmentError) => {
+        setError(`Could not add YouTube context: ${enrichmentError.message}`);
+      })
+      .finally(() => {
+        enrichingShareRef.current.delete(item._localId);
+      });
+  }, [items]);
+
   const selectedItem = items.find((item) => item._localId === selectedItemId);
 
   const replaceItem = (updatedItem) => {
@@ -1088,6 +1236,17 @@ export default function App() {
     setScreen('editor');
   };
 
+  const retryEnrichment = async (item) => {
+    try {
+      const updatedItem = await updateSavedItem(item, {
+        payload: retryCapturePayload(item.payload),
+      });
+      replaceItem(updatedItem);
+    } catch (retryError) {
+      Alert.alert('Could not retry', retryError.message);
+    }
+  };
+
   const deleteItem = (id) => {
     setItems((current) => current.filter((item) => item.id !== id));
     setSelectedItemId(null);
@@ -1111,6 +1270,7 @@ export default function App() {
           onBack={() => setScreen('home')}
           onDelete={deleteItem}
           onEdit={() => setScreen('editor')}
+          onRetry={() => retryEnrichment(selectedItem)}
           onUpdate={replaceItem}
         />
       ) : (
@@ -1184,6 +1344,12 @@ const styles = StyleSheet.create({
     color: '#262626',
     fontSize: 16,
     lineHeight: 23,
+  },
+  enrichmentState: {
+    color: '#656560',
+    fontSize: 12,
+    marginTop: 8,
+    textTransform: 'capitalize',
   },
   noteDate: {
     color: '#8a8a86',
@@ -1344,6 +1510,76 @@ const styles = StyleSheet.create({
     color: '#8a8a86',
     fontSize: 12,
     marginTop: 28,
+  },
+  retryButton: {
+    alignSelf: 'flex-start',
+    borderRadius: 8,
+    backgroundColor: '#171717',
+    marginTop: 18,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+  },
+  retryButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  contextArea: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#d6d6d2',
+    marginTop: 24,
+    paddingTop: 20,
+  },
+  contextHeading: {
+    color: '#171717',
+    fontSize: 20,
+    fontWeight: '700',
+  },
+  contextMeta: {
+    color: '#656560',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 7,
+  },
+  contextSection: {
+    marginTop: 22,
+  },
+  contextLabel: {
+    color: '#52524f',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+  },
+  contextText: {
+    color: '#262626',
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  contextCode: {
+    borderRadius: 8,
+    backgroundColor: '#eeeeeb',
+    color: '#333330',
+    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
+    fontSize: 11,
+    lineHeight: 16,
+    padding: 12,
+  },
+  mediaItem: {
+    marginBottom: 16,
+  },
+  contextImage: {
+    width: '100%',
+    height: 240,
+    borderRadius: 8,
+    backgroundColor: '#eeeeeb',
+  },
+  contextUrl: {
+    color: '#656560',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 6,
   },
   editor: {
     flex: 1,

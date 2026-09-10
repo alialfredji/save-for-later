@@ -80,11 +80,13 @@ export async function createSavedPayload(payload) {
   return data;
 }
 
-export async function updateSavedItem(item, { text, tags }) {
+export async function updateSavedItem(item, { text, tags, payload }) {
   await ensureSession();
 
   const updates = {};
-  if (text !== undefined) {
+  if (payload !== undefined) {
+    updates.payload = payload;
+  } else if (text !== undefined) {
     updates.payload = { ...item.payload, text };
   }
   if (tags !== undefined) {

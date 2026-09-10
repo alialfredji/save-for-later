@@ -1,3 +1,5 @@
+import { prepareCapturePayload } from './capture/pipeline.mjs';
+
 const sourceMatchers = [
   [
     'YouTube',
@@ -22,7 +24,7 @@ function findUrl(payloads) {
 
       const match = value.match(/https?:\/\/[^\s]+/i);
       if (match) {
-        return match[0];
+        return match[0].replace(/[),.;\]}]+$/g, '');
       }
     }
   }
@@ -66,15 +68,21 @@ export function buildShareCapture({
   const source = inferSource(url);
   const capturedAt = new Date().toISOString();
 
-  return {
+  return prepareCapturePayload({
     kind: 'share_capture',
+    version: 2,
     text: [`Share capture · ${source}`, url].filter(Boolean).join('\n'),
     source,
     captured_at: capturedAt,
-    expo: {
-      shared_payloads: sharedPayloads,
-      resolved_shared_payloads: resolvedSharedPayloads,
-      resolution_error: serializeError(error),
+    submitted_url: url,
+    capture: {
+      submitted_url: url,
+      captured_at: capturedAt,
+      expo: {
+        shared_payloads: sharedPayloads,
+        resolved_shared_payloads: resolvedSharedPayloads,
+        resolution_error: serializeError(error),
+      },
     },
-  };
+  });
 }

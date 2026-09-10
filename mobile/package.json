@@ -29,6 +29,7 @@
     "ios": "expo run:ios",
     "ios:device": "expo run:ios --device",
     "test": "node --test lib/*.test.mjs",
+    "test:youtube:live": "node scripts/test-youtube-links.mjs",
     "web": "expo start --web",
     "lint": "expo lint --max-warnings 0",
     "lint:fix": "expo lint --fix",
