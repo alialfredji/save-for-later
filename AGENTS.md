@@ -1,3 +1,4 @@
-# Expo HAS CHANGED
 
-Read the exact versioned docs at https://docs.expo.dev/versions/v57.0.0/ before writing any code.
+Always aim for simplicity, minimalistic and low level.
+Never overengineer. It's ok to duplicate code. 
+Work modular.
