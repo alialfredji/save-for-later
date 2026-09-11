@@ -40,7 +40,7 @@ import {
   updateSavedItem,
 } from './lib/local-first';
 import {
-  buildManualYouTubeCapture,
+  buildManualCapture,
   isPendingCaptureItem,
   retryCapturePayload,
   runCaptureEnrichment,
@@ -284,11 +284,18 @@ function CapturedContext({ payload }) {
           <Text style={styles.contextLabel}>Media ({media.length})</Text>
           {media.map((entry, index) => (
             <View key={`${entry.remoteUrl}-${index}`} style={styles.mediaItem}>
-              {entry.remoteUrl && (
+              {(entry.kind === 'video' || entry.kind === 'gif'
+                ? entry.thumbnailUrl
+                : entry.remoteUrl) && (
                 <Image
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
                   resizeMode="contain"
-                  source={{ uri: entry.remoteUrl }}
+                  source={{
+                    uri:
+                      entry.kind === 'video' || entry.kind === 'gif'
+                        ? entry.thumbnailUrl
+                        : entry.remoteUrl,
+                  }}
                   style={styles.contextImage}
                 />
               )}
@@ -552,7 +559,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
               pressed && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.retryButtonText}>Retry YouTube context</Text>
+            <Text style={styles.retryButtonText}>Retry captured context</Text>
           </Pressable>
         )}
         <CapturedContext payload={item.payload} />
@@ -899,7 +906,7 @@ function EditorScreen({ item, onClose, onSaved }) {
 
     setSaving(true);
     try {
-      const manualCapture = item ? null : buildManualYouTubeCapture(text);
+      const manualCapture = item ? null : buildManualCapture(text);
       const savedItem = item
         ? await updateSavedItem(item, { text })
         : manualCapture
@@ -1239,7 +1246,7 @@ export default function App() {
     enrichingShareRef.current.add(item._localId);
     runCaptureEnrichment(item, updateSavedItem)
       .catch((enrichmentError) => {
-        setError(`Could not add YouTube context: ${enrichmentError.message}`);
+        setError(`Could not add captured context: ${enrichmentError.message}`);
       })
       .finally(() => {
         enrichingShareRef.current.delete(item._localId);

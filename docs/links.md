@@ -66,6 +66,14 @@ post with text, video and blog post - https://x.com/iiiichigo_chan/status/209775
 post with text and video - https://x.com/SkyFootball/status/2097798508476555343?s=20
 post with text and image - https://x.com/KnotsOfSol/status/2097815313454973233?s=20
 post with text only - https://x.com/BarackObama/status/2086830104500474343?s=20
+public photo post - https://x.com/BarackObama/status/2086830099408519195
+public image carousel - https://x.com/NASA/status/2098078917751951729
+creator profile - https://x.com/BarackObama
+native article attached to post - https://x.com/0xCodez/status/2092647745802617186
+short-form video media route - https://x.com/DarkFactorr/status/2097758520313544818/video/1
+
+The KnotsOfSol example returned a public-source tombstone/404 during verification.
+Keep it as a failed-enrichment receipt regression rather than replacing it.
 
 # Tiktok
 
