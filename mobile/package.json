@@ -31,6 +31,7 @@
     "test": "node --test lib/*.test.mjs",
     "test:youtube:live": "node scripts/test-youtube-links.mjs",
     "test:instagram:live": "node scripts/test-instagram-links.mjs",
+    "test:tiktok:live": "node scripts/test-tiktok-links.mjs",
     "web": "expo start --web",
     "lint": "expo lint --max-warnings 0",
     "lint:fix": "expo lint --fix",

@@ -8,15 +8,42 @@ import {
   enrichInstagramUrl,
   identifyInstagramUrl,
 } from './instagram/index.mjs';
+import {
+  canHandleTikTokUrl,
+  enrichTikTokUrl,
+  identifyTikTokUrl,
+} from './tiktok/index.mjs';
+
+const adapters = [
+  {
+    platform: 'instagram',
+    source: 'Instagram',
+    version: 'instagram-v1',
+    canHandle: canHandleInstagramUrl,
+    identify: identifyInstagramUrl,
+    enrich: enrichInstagramUrl,
+  },
+  {
+    platform: 'tiktok',
+    source: 'TikTok',
+    version: 'tiktok-v1',
+    canHandle: canHandleTikTokUrl,
+    identify: identifyTikTokUrl,
+    enrich: enrichTikTokUrl,
+  },
+];
+
+function adapterForUrl(url) {
+  return adapters.find((adapter) => adapter.canHandle(url));
+}
 
 function identifyCaptureUrl(url) {
-  return canHandleInstagramUrl(url)
-    ? identifyInstagramUrl(url)
-    : identifyYouTubeUrl(url);
+  const adapter = adapterForUrl(url);
+  return adapter ? adapter.identify(url) : identifyYouTubeUrl(url);
 }
 
 function canHandleCaptureUrl(url) {
-  return canHandleYouTubeUrl(url) || canHandleInstagramUrl(url);
+  return canHandleYouTubeUrl(url) || Boolean(adapterForUrl(url));
 }
 
 const EXTRACTOR_VERSION = 'youtube-v1';
@@ -61,9 +88,8 @@ export function prepareCapturePayload(payload) {
         state: 'pending',
         attempts: 0,
         extractor_version:
-          identity.platform === 'instagram'
-            ? 'instagram-v1'
-            : EXTRACTOR_VERSION,
+          adapters.find((adapter) => adapter.platform === identity.platform)
+            ?.version || EXTRACTOR_VERSION,
         updated_at: now(),
       },
     },
@@ -76,7 +102,7 @@ export function buildManualCapture(value) {
     return null;
   }
   const capturedAt = now();
-  const source = canHandleInstagramUrl(submittedUrl) ? 'Instagram' : 'YouTube';
+  const source = adapterForUrl(submittedUrl)?.source || 'YouTube';
   return prepareCapturePayload({
     kind: 'share_capture',
     version: 2,
@@ -100,7 +126,9 @@ export function isPendingCaptureItem(item) {
   const job = item?.payload?.jobs?.enrichment;
   return (
     item?.payload?.kind === 'share_capture' &&
-    ['youtube', 'instagram'].includes(item?.payload?.identity?.platform) &&
+    ['youtube', ...adapters.map((adapter) => adapter.platform)].includes(
+      item?.payload?.identity?.platform,
+    ) &&
     (job?.state === 'pending' || job?.state === 'running')
   );
 }
@@ -112,9 +140,9 @@ function displayText(payload, result) {
     video: 'YouTube video',
   }[payload.identity.objectType];
   return [
-    payload.identity.platform === 'instagram'
-      ? `Instagram ${payload.identity.objectType}`
-      : type,
+    payload.identity.platform === 'youtube'
+      ? type
+      : `${adapters.find((adapter) => adapter.platform === payload.identity.platform)?.source || payload.identity.platform} ${result.identity.objectType}`,
     result.content?.title,
     result.content?.author ? `By ${result.content.author}` : null,
     payload.capture?.submitted_url || payload.submitted_url,
@@ -182,9 +210,9 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
 
   try {
     const enrich =
-      runningPayload.identity.platform === 'instagram'
-        ? enrichInstagramUrl
-        : enrichYouTubeUrl;
+      adapters.find(
+        (adapter) => adapter.platform === runningPayload.identity.platform,
+      )?.enrich || enrichYouTubeUrl;
     const result = await enrich(
       runningPayload.capture?.submitted_url || runningPayload.submitted_url,
       options,
@@ -233,7 +261,11 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
 }
 
 export function retryCapturePayload(payload) {
-  if (!['youtube', 'instagram'].includes(payload?.identity?.platform)) {
+  if (
+    !['youtube', ...adapters.map((adapter) => adapter.platform)].includes(
+      payload?.identity?.platform,
+    )
+  ) {
     return payload;
   }
   return {
