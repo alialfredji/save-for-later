@@ -1,4 +1,10 @@
 
+https://groq.com/
+
+supabase prod project: https://supabase.com/dashboard/project/mnhjgdlkyngkwdhlqact
+
+
+
 my device id 00008150-001114AE11EB401C
 
 npx expo run:ios --device 00008150-001114AE11EB401C
