@@ -16,7 +16,6 @@ import {
   Alert,
   FlatList,
   Image,
-  InputAccessoryView,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
@@ -47,8 +46,6 @@ import {
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
 import { transcribeAudio } from './lib/supabase';
-
-const editorAccessoryId = 'note-editor-accessory';
 
 function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
@@ -964,9 +961,6 @@ function EditorScreen({ item, onClose, onSaved }) {
           multiline
           scrollEnabled
           textAlignVertical="top"
-          inputAccessoryViewID={
-            Platform.OS === 'ios' ? editorAccessoryId : undefined
-          }
           placeholder="Start writing…"
           placeholderTextColor="#a3a3a3"
           value={text}
@@ -1038,30 +1032,13 @@ function EditorScreen({ item, onClose, onSaved }) {
           </View>
         )}
 
-        {Platform.OS === 'android' && (
-          <View style={styles.keyboardToolbar}>
-            <EditorToolbar
-              recordingDisabled={recordingStatus !== 'idle'}
-              onInsertTab={insertTab}
-              onRecord={chooseRecordingMode}
-            />
-          </View>
-        )}
-
-        {Platform.OS === 'ios' && (
-          <InputAccessoryView
-            nativeID={editorAccessoryId}
-            backgroundColor="#f5f5f4"
-          >
-            <View style={styles.keyboardToolbar}>
-              <EditorToolbar
-                recordingDisabled={recordingStatus !== 'idle'}
-                onInsertTab={insertTab}
-                onRecord={chooseRecordingMode}
-              />
-            </View>
-          </InputAccessoryView>
-        )}
+        <View style={styles.keyboardToolbar}>
+          <EditorToolbar
+            recordingDisabled={recordingStatus !== 'idle'}
+            onInsertTab={insertTab}
+            onRecord={chooseRecordingMode}
+          />
+        </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
   );

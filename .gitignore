@@ -1,3 +1,35 @@
+# Dependencies and generated output
 node_modules/
+dist/
+build/
+coverage/
+.expo/
+mobile/ios/
+mobile/android/
+supabase/.branches/
+supabase/.temp/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+!**/.env.example
+.env.keys
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+google-services.json
+GoogleService-Info.plist
+
+# Local data and editor files
+*.db
+*.sqlite
+*.sqlite3
 .DS_Store
-supabase/.env.local
+*.xcuserstate
+xcuserdata/

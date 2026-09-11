@@ -38,7 +38,7 @@ shared item
 
 ## What the existing project already proved
 
-The inspected project at `/Users/alialfredji/dev/vibe-code/share-inbox` already implements most of the difficult local path:
+The inspected sibling `share-inbox` project already implements most of the difficult local path:
 
 - It saves the URL first, then enriches it.
 - Enrichment and transcription have independent statuses and errors.

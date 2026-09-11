@@ -1,5 +1,5 @@
 
-- Get inspiration from the project /Users/alialfredji/dev/vibe-code/share-inbox but never copy any code.
+- Get inspiration from the sibling `share-inbox` project, but never copy any code.
 - For youtube, they should be providing us the transcripts in the videos. But for shorts look how its done in the project above.
 - For tiktok, twitter and instagram. We need to use apple speech recognition. Note sure how we handle it on webapp and chrome extension. 
 - Every processing should happen on the device before we send and save it.
@@ -9,7 +9,7 @@ A bit of why I want this tool and why I want to build it, and it's— Basically 
 
 I also want us to sketch on the design, so I see the visual of how the application will look like. Of course, it's basic; it doesn't need to be complicated, but at least it's part of the plan. We know the entire application, how it looks like, or should look like, both the mobile application and the Chrome extension, the web app, just so we have a mutual understanding. of what we're trying to achieve. 
 
-Make sure todo the needed research to make the most seamless experience. I know we have built /Users/alialfredji/dev/vibe-code/share-inbox and we could take inspiration from there one how to processes any type of link. We should make sure to see if there is other opportunities and options that would make it even better and bullet proof.
+Make sure todo the needed research to make the most seamless experience. I know we have built the sibling `share-inbox` project and we could take inspiration from there one how to processes any type of link. We should make sure to see if there is other opportunities and options that would make it even better and bullet proof.
 
 We always aim for simplicity and only having what we need. Never overengineer. 
 
@@ -102,4 +102,3 @@ User workflows
 - I should be able to delete a note.
 - I should be able to edit a note.
 - I may have some more workflows but this is what I come up with
-
