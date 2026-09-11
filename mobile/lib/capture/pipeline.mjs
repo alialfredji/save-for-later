@@ -13,6 +13,11 @@ import {
   enrichTikTokUrl,
   identifyTikTokUrl,
 } from './tiktok/index.mjs';
+import {
+  canHandleLinkedInUrl,
+  enrichLinkedInUrl,
+  identifyLinkedInUrl,
+} from './linkedin/index.mjs';
 
 const adapters = [
   {
@@ -30,6 +35,14 @@ const adapters = [
     canHandle: canHandleTikTokUrl,
     identify: identifyTikTokUrl,
     enrich: enrichTikTokUrl,
+  },
+  {
+    platform: 'linkedin',
+    source: 'LinkedIn',
+    version: 'linkedin-v1',
+    canHandle: canHandleLinkedInUrl,
+    identify: identifyLinkedInUrl,
+    enrich: enrichLinkedInUrl,
   },
 ];
 
