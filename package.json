@@ -1,5 +1,5 @@
 {
-  "name": "2026-mobile-application",
+  "name": "save-for-later",
   "version": "1.0.0",
   "scripts": {
     "lint": "npm --prefix mobile run lint",

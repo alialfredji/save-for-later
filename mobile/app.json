@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "2026 Mobile Application",
-    "slug": "2026-mobile-application",
+    "name": "Save for Later",
+    "slug": "save-for-later",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.alialfredji.2026-mobile-application"
+      "bundleIdentifier": "com.alialfredji.saveforlater"
     },
     "android": {
       "adaptiveIcon": {
