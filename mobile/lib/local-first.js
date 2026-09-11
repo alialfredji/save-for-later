@@ -10,6 +10,7 @@ import {
 import {
   addQueueAction,
   completeQueueAction,
+  drainPublishingQueue,
   hasPendingAction,
   repairPendingCloudItems,
 } from './sync-queue.mjs';
@@ -116,13 +117,10 @@ export async function processPublishingQueue() {
 
   processing = true;
   try {
-    while (queue.length > 0) {
-      const action = queue[0];
-      let cloudItem;
-
-      try {
-        cloudItem = await publishAction(action);
-      } catch (error) {
+    await drainPublishingQueue({
+      getQueue: () => queue,
+      publish: publishAction,
+      onFailure: async (action, error) => {
         await serialize(async () => {
           items = items.map((item) =>
             item._localId === action.localId
@@ -136,41 +134,40 @@ export async function processPublishingQueue() {
           await persist();
           notify();
         });
-        break;
-      }
-
-      await serialize(async () => {
-        queue = completeQueueAction(queue, action.id, cloudItem?.id);
-        const localItem = items.find(
-          (item) => item._localId === action.localId,
-        );
-
-        if (localItem && cloudItem) {
-          const pending = hasPendingAction(queue, action.localId);
-          items = items.map((item) =>
-            item._localId === action.localId
-              ? pending
-                ? {
-                    ...item,
-                    id: cloudItem.id,
-                    created_at: cloudItem.created_at,
-                    _syncStatus: 'pending',
-                  }
-                : syncedItem(cloudItem, action.localId)
-              : item,
+      },
+      onSuccess: (action, cloudItem) =>
+        serialize(async () => {
+          queue = completeQueueAction(queue, action.id, cloudItem?.id);
+          const localItem = items.find(
+            (item) => item._localId === action.localId,
           );
-        } else if (localItem && !hasPendingAction(queue, action.localId)) {
-          items = items.map((item) =>
-            item._localId === action.localId
-              ? { ...item, _syncStatus: 'synced' }
-              : item,
-          );
-        }
 
-        await persist();
-        notify();
-      });
-    }
+          if (localItem && cloudItem) {
+            const pending = hasPendingAction(queue, action.localId);
+            items = items.map((item) =>
+              item._localId === action.localId
+                ? pending
+                  ? {
+                      ...item,
+                      id: cloudItem.id,
+                      created_at: cloudItem.created_at,
+                      _syncStatus: 'pending',
+                    }
+                  : syncedItem(cloudItem, action.localId)
+                : item,
+            );
+          } else if (localItem && !hasPendingAction(queue, action.localId)) {
+            items = items.map((item) =>
+              item._localId === action.localId
+                ? { ...item, _syncStatus: 'synced' }
+                : item,
+            );
+          }
+
+          await persist();
+          notify();
+        }),
+    });
   } finally {
     processing = false;
   }
