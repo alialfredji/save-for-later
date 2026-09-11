@@ -23,7 +23,7 @@ text only - https://www.threads.com/share/H2PDkq7BZ/
 
 Look into if we can include comments
 
-# Substack note
+# Substack
 
 Text - https://substack.com/@laxmitiwari/note/c-329349328?r=1fgktd&utm_source=notes-share-action&utm_medium=web
 Text with link - https://substack.com/profile/354103791-niharika-sikka/note/c-331834511?r=1fgktd&utm_source=notes-share-action&utm_medium=web
