@@ -58,6 +58,9 @@ reel (video) - https://www.instagram.com/reel/DdCYVC5Bjca/?utm_source=ig_web_cop
 post with multiple images - https://www.instagram.com/p/Dc8Fq8OElf3/?utm_source=ig_web_copy_link&stkn=NTc4MTIwNjQ2YQ==
 post with image - https://www.instagram.com/p/DcnChHjqVxl/?utm_source=ig_web_copy_link&stkn=NTc4MTIwNjQ2YQ==
 post but as video - https://www.instagram.com/p/DaMjBWeqGuV/
+public profile - https://www.instagram.com/zuck/
+profile share route - https://www.instagram.com/_u/zuck/
+legacy IGTV video route - https://www.instagram.com/tv/DaMjBWeqGuV/
 
 # Twitter / X
 
