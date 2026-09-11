@@ -28,6 +28,7 @@ import {
   enrichTwitterUrl,
   identifyTwitterUrl,
 } from './twitter/index.mjs';
+import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
 
 const adapters = [
   {
@@ -163,6 +164,13 @@ export function buildManualYouTubeCapture(value) {
 
 export function isPendingCaptureItem(item) {
   const job = item?.payload?.jobs?.enrichment;
+  if (item?._capture) {
+    return (
+      ['youtube', ...adapters.map((adapter) => adapter.platform)].includes(
+        item._capture.identity?.platform,
+      ) && ['pending', 'running'].includes(item._capture.state)
+    );
+  }
   return (
     item?.payload?.kind === 'share_capture' &&
     ['youtube', ...adapters.map((adapter) => adapter.platform)].includes(
@@ -228,6 +236,66 @@ async function enrichRelatedItems(relations, options) {
 export async function runCaptureEnrichment(item, updateItem, options = {}) {
   if (!isPendingCaptureItem(item)) {
     return item;
+  }
+
+  if (item._capture) {
+    const runningItem = await updateItem(item, {
+      processStatus: 'processing',
+      _capture: {
+        ...item._capture,
+        state: 'running',
+        attempts: (item._capture.attempts || 0) + 1,
+      },
+    });
+    try {
+      const adapter = adapters.find(
+        (candidate) =>
+          candidate.platform === runningItem._capture.identity?.platform,
+      );
+      const result = await (adapter?.enrich || enrichYouTubeUrl)(
+        runningItem.sourceUrl || runningItem._capture.sourceUrl,
+        options,
+      );
+      const partial = Boolean(
+        result.warnings?.length || result.transcript?.state === 'failed',
+      );
+      return await updateItem(runningItem, {
+        platform: result.identity?.platform || runningItem.platform,
+        canonicalUrl:
+          result.resolvedUrl ||
+          result.identity?.canonicalUrl ||
+          runningItem.canonicalUrl,
+        platformItemId:
+          result.identity?.platformItemId ||
+          result.identity?.objectId ||
+          runningItem.platformItemId,
+        processStatus: partial ? 'partial' : 'complete',
+        payload: canonicalPayloadFromExtraction(result, runningItem.payload),
+        _capture: {
+          ...runningItem._capture,
+          state: partial ? 'partial' : 'complete',
+        },
+      });
+    } catch (error) {
+      await updateItem(runningItem, {
+        processStatus: 'failed',
+        payload: {
+          ...runningItem.payload,
+          processing: {
+            ...runningItem.payload.processing,
+            processorVersion: 1,
+            attempts: runningItem._capture.attempts,
+            lastAttemptAt: now(),
+            issues: [
+              ...(runningItem.payload.processing?.issues || []),
+              { stage: 'extraction', ...errorDetails(error), retryable: true },
+            ],
+          },
+        },
+        _capture: { ...runningItem._capture, state: 'failed' },
+      });
+      throw error;
+    }
   }
 
   const startedAt = now();

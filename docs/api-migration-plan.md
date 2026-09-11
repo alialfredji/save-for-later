@@ -670,21 +670,21 @@ Exit: no active runtime, development workflow, or current documentation depends 
 - Normal development and deployment docs contain only the API/PostgreSQL workflow.
 - Remaining Supabase text is limited to clearly labeled migration or history references.
 
-## 19. Decisions required before implementation
+## 19. Resolved implementation decisions
 
-Carry forward and resolve these normalization decisions before adding constraints or final worker behavior:
-
-1. Does saving the same platform item twice create independent saved items or update one?
-2. Is media download part of `process_status: complete`, or a separate background state?
-3. What are the maximum stored media, comments, and transcript sizes?
-4. When an item is deleted, are unreferenced archived files deleted immediately, retained, or garbage-collected later?
-5. Is engagement only the latest snapshot or historical snapshots?
-
-One additional migration decision is needed:
-
-6. How long should the read-only Supabase rollback window and API idempotency-key retention period be?
-
-These decisions should be recorded in `docs/social-item-normalization-plan.md` where they affect the canonical contract, then reflected here where they affect transport, storage, or deployment.
+- Repeated saves of the same platform item create independent saved items. Only
+  replaying the same queue action is deduplicated through its
+  `Idempotency-Key`; no platform/source uniqueness constraint is added.
+- Media archival state is separate from extraction `process_status`.
+- One item may contain at most 50 media entries, 500 comments, and 1 MiB of
+  transcript text in total.
+- Deleting an item leaves shared content-addressed files for a later
+  reference-aware garbage-collection pass.
+- Engagement stores only the latest captured snapshot.
+- Completed idempotency keys are retained for 30 days.
+- The source Supabase project remains read-only for 30 days after verified
+  cutover. Retirement still requires a successful restore test and explicit
+  owner approval.
 
 ## 20. Recommended implementation defaults
 

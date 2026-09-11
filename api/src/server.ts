@@ -1,0 +1,25 @@
+import { mkdir } from 'node:fs/promises';
+import { loadConfig } from './config.js';
+import { createDatabase } from './db.js';
+import { buildApp } from './app.js';
+import { startMediaWorker } from './media/worker.js';
+
+const config = loadConfig();
+await mkdir(config.mediaRoot, { recursive: true });
+const db = createDatabase(config.databaseUrl);
+const app = await buildApp({ config, db });
+const stopWorker = startMediaWorker(db, { mediaRoot: config.mediaRoot, maxBytes: config.maxImageBytes }, config.mediaDownloadConcurrency);
+
+let stopping = false;
+async function shutdown(signal: string) {
+  if (stopping) return;
+  stopping = true;
+  app.log.info({ signal }, 'shutting down');
+  await app.close();
+  await stopWorker();
+  await db.end();
+}
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
+
+await app.listen({ host: config.host, port: config.port });

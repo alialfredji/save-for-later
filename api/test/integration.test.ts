@@ -1,0 +1,99 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import test, { after, before } from 'node:test';
+import { buildApp } from '../src/app.js';
+import { createDatabase, type Database } from '../src/db.js';
+import type { FastifyInstance } from 'fastify';
+
+const url = process.env.TEST_DATABASE_URL;
+const integration = url ? test : test.skip;
+const token = 'a'.repeat(32);
+let db: Database; let app: FastifyInstance; let transcriptionApp: FastifyInstance; let mediaRoot: string;
+
+before(async () => {
+  if (!url) return;
+  db = createDatabase(url);
+  await db.query('DROP TABLE IF EXISTS media_download_jobs, idempotency_keys, saved_items, schema_migrations CASCADE');
+  await db.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
+  mediaRoot = await mkdtemp(join(tmpdir(), 'saved-media-'));
+  app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
+  transcriptionApp = await buildApp({
+    config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, groqApiKey: 'server-secret', mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 },
+    db, logger: false,
+    fetcher: async (_input, init) => {
+      assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer server-secret');
+      assert.equal((init?.body as FormData).get('model'), 'whisper-large-v3-turbo');
+      return new Response(JSON.stringify({ text: '  hello world  ' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+});
+after(async () => { if (app) await app.close(); if (transcriptionApp) await transcriptionApp.close(); if (db) await db.end(); if (mediaRoot) await rm(mediaRoot, { recursive: true, force: true }); });
+
+test('health is public and reveals no configuration', async () => {
+  if (!url) return;
+  const response = await app.inject({ method: 'GET', url: '/health' });
+  assert.equal(response.statusCode, 200); assert.deepEqual(response.json(), { status: 'ok' });
+});
+
+integration('requires authentication and uses stable errors', async () => {
+  const response = await app.inject({ method: 'GET', url: '/v1/saved-items' });
+  assert.equal(response.statusCode, 401); assert.deepEqual(response.json(), { error: { code: 'UNAUTHORIZED', message: 'A valid bearer token is required' } });
+});
+
+integration('creates, replays idempotently, lists, patches, retries, and deletes', async () => {
+  const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'action-1' };
+  const body = { itemType: 'note', processStatus: 'failed', annotation: 'hello', payload: { schemaVersion: 1, processing: { processorVersion: 1, attempts: 0, issues: [] } }, tags: ['one'] };
+  const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: body });
+  assert.equal(created.statusCode, 201); const item = created.json().item; assert.equal(item.annotation, 'hello');
+  const replay = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: body });
+  assert.equal(replay.statusCode, 200); assert.equal(replay.json().item.id, item.id);
+  const conflict = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: { ...body, annotation: 'different' } });
+  assert.equal(conflict.statusCode, 409); assert.equal(conflict.json().error.code, 'IDEMPOTENCY_KEY_REUSED');
+  const list = await app.inject({ method: 'GET', url: '/v1/saved-items', headers });
+  assert.equal(list.json().items.length, 1);
+  const patched = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${item.id}`, headers, payload: { annotation: 'edited', tags: ['two'] } });
+  assert.equal(patched.statusCode, 200, patched.body); assert.equal(patched.json().item.annotation, 'edited');
+  const retried = await app.inject({ method: 'POST', url: `/v1/saved-items/${item.id}/process/retry`, headers });
+  assert.equal(retried.statusCode, 200, retried.body); assert.equal(retried.json().item.processStatus, 'pending');
+  const retryAgain = await app.inject({ method: 'POST', url: `/v1/saved-items/${item.id}/process/retry`, headers });
+  assert.equal(retryAgain.statusCode, 409);
+  const removed = await app.inject({ method: 'DELETE', url: `/v1/saved-items/${item.id}`, headers });
+  assert.equal(removed.statusCode, 204);
+  const missing = await app.inject({ method: 'DELETE', url: `/v1/saved-items/${item.id}`, headers });
+  assert.equal(missing.statusCode, 404);
+});
+
+integration('rejects invalid payloads and unsupported contract versions', async () => {
+  const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'invalid-1' };
+  const unknown = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: { itemType: 'note', payload: { schemaVersion: 1, providerBlob: {} } } });
+  assert.equal(unknown.statusCode, 400);
+  const version = await app.inject({ method: 'POST', url: '/v1/saved-items', headers: { ...headers, 'idempotency-key': 'invalid-2' }, payload: { itemType: 'note', payload: { schemaVersion: 2 } } });
+  assert.equal(version.statusCode, 409);
+});
+
+integration('serves only authenticated files inside MEDIA_ROOT', async () => {
+  const folder = join(mediaRoot, 'sha256', 'aa'); await mkdir(folder, { recursive: true }); await writeFile(join(folder, 'aabb.jpg'), 'image');
+  const ok = await app.inject({ method: 'GET', url: '/v1/files/sha256/aa/aabb.jpg', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(ok.statusCode, 200, ok.body); assert.equal(ok.headers.etag, '"sha256-aabb"');
+  const traversal = await app.inject({ method: 'GET', url: '/v1/files/%2e%2e%2fetc%2fpasswd', headers: { authorization: `Bearer ${token}` } });
+  assert.ok([400, 404].includes(traversal.statusCode));
+  const unauthorized = await app.inject({ method: 'GET', url: '/v1/files/sha256/aa/aabb.jpg' }); assert.equal(unauthorized.statusCode, 401);
+});
+
+integration('returns stable transcription unavailable error without a server key', async () => {
+  const response = await app.inject({ method: 'POST', url: '/v1/transcriptions', headers: { authorization: `Bearer ${token}` } });
+  assert.equal(response.statusCode, 503); assert.equal(response.json().error.code, 'TRANSCRIPTION_UNAVAILABLE');
+});
+
+integration('forwards one valid multipart audio file and trims the transcript', async () => {
+  const boundary = 'test-boundary';
+  const payload = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.m4a"\r\nContent-Type: audio/mp4\r\n\r\nabc\r\n--${boundary}--\r\n`);
+  const response = await transcriptionApp.inject({
+    method: 'POST', url: '/v1/transcriptions',
+    headers: { authorization: `Bearer ${token}`, 'content-type': `multipart/form-data; boundary=${boundary}` }, payload,
+  });
+  assert.equal(response.statusCode, 200, response.body); assert.deepEqual(response.json(), { text: 'hello world' });
+});

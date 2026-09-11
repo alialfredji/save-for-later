@@ -1,26 +1,81 @@
-# 2026 Mobile Application
+# Save for Later
+
+A local-first Expo application backed by a small Fastify API, PostgreSQL 16,
+durable local media storage, and optional Groq speech-to-text.
+
+```text
+Expo app -> HTTPS + bearer token -> Fastify API -> PostgreSQL
+                                      |-> media archive
+                                      `-> Groq transcription
+```
+
+The mobile app owns capture and platform normalization. The API is the only
+component that accesses PostgreSQL, Groq, or archived files.
 
 ## Requirements
 
-- Node.js
+- Node.js 22
+- npm
 - Docker Desktop, OrbStack, Podman, Colima, or Rancher Desktop
-- About 7 GB of available RAM for the local Supabase stack
-- Xcode and an iPhone with Developer Mode enabled for native transcription tests
-- A Groq API key for optional cloud transcription
+- Xcode and an iPhone with Developer Mode for physical-device tests
+- a Groq API key only when testing cloud transcription
 
-## Mobile
+## First-time local setup
+
+Install dependencies:
 
 ```bash
-cd mobile
 npm install
-npm start
+npm --prefix api install
+npm --prefix mobile install
 ```
 
-Voice transcription uses native modules and does not work in Expo Go. The
-complete architecture, local setup, test checklist, and troubleshooting guide is
-in [Voice transcription](docs/transcription.md).
+Create the server configuration:
 
-For the first native build:
+```bash
+cp api/.env.example api/.env
+openssl rand -hex 32
+```
+
+Put the generated value in `API_TOKEN` in `api/.env`. Set
+`GROQ_API_KEY` there only when cloud transcription is required. Never put either
+secret in an `EXPO_PUBLIC_*` variable.
+
+Start PostgreSQL and the API, then apply migrations:
+
+```bash
+npm run db:up
+npm run db:migrate
+```
+
+Check liveness:
+
+```bash
+curl http://127.0.0.1:3000/health
+```
+
+The response is `{"status":"ok"}`. Authenticated routes additionally require
+`Authorization: Bearer <API_TOKEN>`.
+
+## Mobile development
+
+Copy the public mobile configuration:
+
+```bash
+cp mobile/.env.example mobile/.env.local
+```
+
+For the iOS simulator, use:
+
+```dotenv
+EXPO_PUBLIC_API_URL=http://127.0.0.1:3000
+```
+
+The token is entered in the app's connection settings and stored in iOS
+Keychain. It must not be added to `mobile/.env.local`, source code, or
+`app.json`.
+
+Build the native app once:
 
 ```bash
 cd mobile
@@ -29,125 +84,63 @@ cd ..
 npm run mobile:ios:device
 ```
 
-```bash
-npm run ios
-npm run android
-npm run web
-```
-
-### Test saved items
-
-Start Supabase, apply migrations, and open the iOS simulator:
-
-```bash
-npm run supabase:start
-npx supabase migration up
-cd mobile
-npm run ios
-```
-
-Tap **Add new**, write enough text to scroll, use **Tab**, save, then close and
-reopen the app. The saved item should still be listed. Pull down on the list to
-reload it from Supabase.
-
-### Test on a physical iPhone
-
-Put the phone and computer on the same Wi-Fi network, then get the computer's
-LAN address:
-
-```bash
-ipconfig getifaddr en0
-```
-
-In `mobile/.env.local`, replace `127.0.0.1` in `EXPO_PUBLIC_SUPABASE_URL` with
-that address. Install the development build once with
-`npm run mobile:ios:device`. For later JavaScript-only changes, run:
+Expo Go cannot load the speech-recognition native module. For later
+JavaScript-only changes, keep the API running and use:
 
 ```bash
 npm run mobile:start
 ```
 
-Open the installed development app. Keep the local Supabase stack, Edge Function,
-and Expo process running while testing. Rebuild after changing native dependencies
-or permissions. See [Voice transcription](docs/transcription.md) for the complete
-workflow.
+See [Physical iPhone testing](docs/phone-testing.md) for the complete setup and
+acceptance checklist. See [Voice transcription](docs/transcription.md) for both
+transcription modes.
 
-## Supabase locally
-
-Run from the project root:
+## Common commands
 
 ```bash
-npm install
-npm run supabase:start
+npm run db:up          # build and start API + PostgreSQL
+npm run db:migrate     # apply checked-in SQL migrations
+npm run db:logs        # follow API and PostgreSQL logs
+npm run db:down        # stop the local stack
+npm run api:dev        # run API directly for development
+npm run api:test       # API tests
+npm run check          # API and mobile validation
+npm run lint
+npm run format:check
 ```
 
-Studio: http://localhost:55323
-
-### Query the local database
-
-For a graphical interface, open [Supabase Studio](http://localhost:55323) and
-use the Table Editor or SQL Editor.
-
-To open an interactive PostgreSQL shell:
+Inspect PostgreSQL without exposing its port publicly:
 
 ```bash
-rtk proxy psql "postgresql://postgres:postgres@127.0.0.1:55322/postgres"
+docker compose --env-file api/.env -f api/docker-compose.yml \
+  exec postgres psql -U postgres -d save_for_later
 ```
 
-For example:
+## Production
 
-```sql
-select * from public.saved_items limit 20;
-```
+Deploy `api/docker-compose.yml` behind the existing HTTPS reverse proxy. Keep
+PostgreSQL private, mount a persistent `MEDIA_ROOT`, and back up the database
+dump and media directory as one generation. Record the deployed PostgreSQL image
+digest so a restore can use the same version.
 
-Run a query directly from the terminal with `-c`:
+Provision a different random production `API_TOKEN` directly on the server and
+enter it on trusted devices. Do not commit production environment files or copy
+server secrets into a mobile build.
 
-```bash
-rtk proxy psql "postgresql://postgres:postgres@127.0.0.1:55322/postgres" \
-  -c "select * from public.saved_items limit 20;"
-```
+Historical data import is documented in
+[Historical data migration](docs/historical-data-migration.md). The legacy
+service stays read-only for 30 days after verified cutover and is retired only
+after a successful restore test and explicit owner approval.
 
-```bash
-npm run supabase:status
-npx supabase migration new create_profiles
-npm run supabase:reset
-npx supabase functions new my-function
-npx supabase functions serve my-function
-npm run supabase:stop
-```
+## Troubleshooting
 
-Use the local API URL and keys shown by `npm run supabase:status` in the mobile app's local environment file.
-
-Copy `mobile/.env.example` to `mobile/.env.local`, then set the project URL and
-publishable key. Never put the Supabase secret key in the mobile app. For a
-physical device, replace `127.0.0.1` with your computer's LAN IP address.
-
-## Link and push to hosted Supabase
-
-Create a hosted project and copy its project reference, then run:
-
-```bash
-npx supabase login
-npx supabase link --project-ref YOUR_PROJECT_REF
-npx supabase db push --dry-run
-npx supabase db push
-```
-
-Deploy an Edge Function when needed:
-
-```bash
-npx supabase functions deploy my-function
-```
-
-Commit `supabase/config.toml`, `supabase/migrations/`, `supabase/functions/`, and `supabase/seed.sql` when those files exist. Do not commit local secrets.
-
-### Groq Cloud transcription
-
-The mobile app sends cloud recordings to the authenticated `transcribe-audio`
-Edge Function. See [Voice transcription](docs/transcription.md) for local setup.
-When moving to hosted Supabase, keep the Groq key on the server and deploy:
-
-```bash
-npx supabase secrets set GROQ_API_KEY=YOUR_GROQ_API_KEY
-npx supabase functions deploy transcribe-audio
-```
+- **Phone cannot connect:** use the Mac's LAN IP rather than `127.0.0.1`, keep
+  both devices on the same Wi-Fi, and allow the API port through the firewall.
+- **Unauthorized:** paste the exact `API_TOKEN` from the server environment into
+  the app's connection settings. Do not add it to a public environment variable.
+- **Cloud transcription unavailable:** set `GROQ_API_KEY` in `api/.env`
+  and restart the API.
+- **Native speech module unavailable:** rerun Expo prebuild and reinstall the
+  development build; do not use Expo Go.
+- **Archived image missing:** inspect the media job and API logs. The original
+  source URL remains available as a rendering fallback.

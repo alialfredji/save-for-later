@@ -1,3 +1,6 @@
+> **Historical product notes:** References to Supabase describe the former
+> implementation. Do not use this document for current setup or deployment;
+> follow the root README and `docs/phone-testing.md`.
 
 - Get inspiration from the sibling `share-inbox` project, but never copy any code.
 - For youtube, they should be providing us the transcripts in the videos. But for shorts look how its done in the project above.
@@ -39,7 +42,8 @@ When we do the tasks, we need to work with one platform at a time. So in the not
 - Allow me to add my own notes to an item before saving it
 - Allow me to add my own
 
-- Look in [./notes on notebook.jpeg](notes) for more notes. Need to extend it before assigning the task. Or maybe you could visualize and see. I did some sketches for different pages and some just listing what they should contain. See what you can read out of it.
+- A referenced notebook sketch was not included in this repository. Recover it
+  separately before using these historical notes for design work.
 
 But I see the app containing these pages and we need to think in pages too:
 - Main dashboard. Showing all stored links, items, notes. We should be able to filter by platform or tag. We should also be able to sort the list based on latest added first. We also should have a button to create new.

@@ -8,6 +8,9 @@ mobile/ios/
 mobile/android/
 supabase/.branches/
 supabase/.temp/
+api/media/
+api/postgres-data/
+api/tmp/
 
 # Local configuration and credentials
 .env
@@ -30,6 +33,11 @@ GoogleService-Info.plist
 *.db
 *.sqlite
 *.sqlite3
+*.dump
+*.dump.gz
+*.sql.gz
+backups/
+api/backups/
 .DS_Store
 *.xcuserstate
 xcuserdata/

@@ -1,0 +1,129 @@
+import * as SecureStore from 'expo-secure-store';
+import { fetch as expoFetch } from 'expo/fetch';
+import { File } from 'expo-file-system';
+
+import { createApiClient } from './api-client.mjs';
+import { writableSavedItem } from './saved-item.mjs';
+
+const API_URL_KEY = 'saved-items.api-url';
+const API_TOKEN_KEY = 'saved-items.api-token';
+let cachedConfig;
+
+function normalizeApiUrl(value) {
+  const url = new URL(String(value || '').trim());
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password
+  ) {
+    throw new Error('Enter a valid HTTP or HTTPS API URL.');
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
+export async function getApiConfig() {
+  if (cachedConfig) return cachedConfig;
+  const [storedUrl, token] = await Promise.all([
+    SecureStore.getItemAsync(API_URL_KEY),
+    SecureStore.getItemAsync(API_TOKEN_KEY),
+  ]);
+  cachedConfig = {
+    apiUrl: storedUrl || process.env.EXPO_PUBLIC_API_URL || '',
+    token: token || '',
+  };
+  return cachedConfig;
+}
+
+export async function saveApiConfig({ apiUrl, token }) {
+  const normalizedUrl = normalizeApiUrl(apiUrl);
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken) throw new Error('Access token is required.');
+  await Promise.all([
+    SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
+    SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
+  ]);
+  cachedConfig = { apiUrl: normalizedUrl, token: cleanToken };
+  return cachedConfig;
+}
+
+const client = createApiClient({
+  getConfig: getApiConfig,
+  fetchImpl: expoFetch,
+});
+
+export async function getSavedItems() {
+  return (await client.request('/v1/saved-items')).items;
+}
+
+export async function createSavedItem(item, idempotencyKey) {
+  const result = await client.request('/v1/saved-items', {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify(writableSavedItem(item)),
+  });
+  return result.item;
+}
+
+export async function updateSavedItem(item, changes) {
+  const result = await client.request(
+    `/v1/saved-items/${encodeURIComponent(item.id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(writableSavedItem({ ...item, ...changes })),
+    },
+  );
+  return result.item;
+}
+
+export async function deleteSavedItem(id) {
+  await client.request(`/v1/saved-items/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function retryProcessing(id) {
+  const result = await client.request(
+    `/v1/saved-items/${encodeURIComponent(id)}/process/retry`,
+    { method: 'POST' },
+  );
+  return result.item;
+}
+
+export async function transcribeAudio(uri) {
+  const file = new File(uri);
+  if (!file.exists || file.size === 0)
+    throw new Error('The recording could not be read.');
+  const form = new FormData();
+  form.append('file', file);
+  return (
+    await client.request('/v1/transcriptions', { method: 'POST', body: form })
+  ).text;
+}
+
+export async function checkApiConnection(config) {
+  const current = config || (await getApiConfig());
+  const apiUrl = normalizeApiUrl(current.apiUrl);
+  if (!current.token) return false;
+  const response = await expoFetch(`${apiUrl}/v1/saved-items`, {
+    headers: { Authorization: `Bearer ${current.token}` },
+  });
+  return response.ok;
+}
+
+export function fileUrl(storagePath) {
+  if (!cachedConfig?.apiUrl || !storagePath) return null;
+  const path = String(storagePath)
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+  return `${cachedConfig.apiUrl}/v1/files/${path}`;
+}
+
+export function authenticatedFileSource(storagePath, sourceUrl) {
+  const uri = fileUrl(storagePath) || sourceUrl;
+  if (!uri) return null;
+  return fileUrl(storagePath)
+    ? { uri, headers: { Authorization: `Bearer ${cachedConfig.token}` } }
+    : { uri };
+}

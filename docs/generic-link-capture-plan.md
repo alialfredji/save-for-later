@@ -1,5 +1,9 @@
 # Generic link capture plan
 
+> **Migration context:** Any Supabase references compare against the former
+> implementation. Current persistence uses the authenticated Fastify API and
+> PostgreSQL.
+
 Status: implementation plan for after the Fastify/PostgreSQL migration
 
 This plan describes how Billow should save and process any public web link after

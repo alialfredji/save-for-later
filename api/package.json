@@ -1,0 +1,37 @@
+{
+  "name": "save-for-later-api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "node --env-file-if-exists=.env --import tsx --watch src/server.ts",
+    "start": "node --env-file-if-exists=.env dist/src/server.js",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/**/*.test.ts",
+    "test:migration-fixtures": "node --import tsx scripts/verify-migration-fixtures.ts",
+    "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
+    "migrate:supabase": "node --env-file-if-exists=.env --import tsx scripts/migrate-supabase.ts"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^9.2.1",
+    "@fastify/rate-limit": "^10.3.0",
+    "fastify": "^5.6.0",
+    "file-type": "^21.0.0",
+    "ipaddr.js": "^2.2.0",
+    "pg": "^8.16.3",
+    "undici": "^7.15.0",
+    "zod": "^4.1.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.18.1",
+    "@types/pg": "^8.15.5",
+    "eslint": "^10.10.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.70.0"
+  }
+}

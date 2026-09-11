@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "mode": "dry-run",
+  "startedAt": "ISO-8601 timestamp",
+  "finishedAt": "ISO-8601 timestamp",
+  "source": {
+    "rows": 0,
+    "owners": 1,
+    "minimumId": null,
+    "maximumId": null
+  },
+  "outcomes": {
+    "complete": 0,
+    "partial": 0,
+    "failed": 0
+  },
+  "itemTypes": {},
+  "platforms": {},
+  "issues": {},
+  "verification": {
+    "accountingMatches": false,
+    "targetRowsChecked": 0,
+    "missingIds": [],
+    "fieldMismatches": [],
+    "timestampMismatches": [],
+    "tagMismatches": [],
+    "invalidTargetIds": []
+  }
+}

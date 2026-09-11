@@ -1,0 +1,9 @@
+.env
+dist
+node_modules
+media
+postgres-data
+test
+*.dump
+*.backup
+*-report.json

@@ -2,6 +2,42 @@
 
 Audited: 2026-09-11
 
+> **Historical evidence and current guidance.** Findings about the former
+> Supabase implementation are retained below as historical audit evidence. The
+> current runtime is the Fastify/PostgreSQL architecture described next.
+
+## Current API security gate
+
+- Provision `API_TOKEN` from at least 32 random bytes directly into the server
+  environment. Store the phone copy only in OS Keychain through SecureStore;
+  never use an `EXPO_PUBLIC_*` variable, app configuration, logs, or Git.
+- Keep `DATABASE_URL`, `GROQ_API_KEY`, migration source URLs, cookies, signed
+  media URLs, audio, transcripts, and remote response bodies out of logs.
+- Redact `Authorization` and compare bearer tokens in constant time. Keep only
+  the detail-free `/health` endpoint public.
+- Apply a modest global rate limit and a tighter transcription limit. Bound JSON,
+  multipart audio, strings, tags, media, comments, redirects, response bytes, and
+  processing attempts.
+- Treat every remote media URL as untrusted. Accept HTTP(S) only, reject URL
+  credentials and loopback/private/link-local/multicast/reserved IP ranges, and
+  repeat DNS/IP validation on every redirect. Enforce timeouts, byte limits,
+  allowed image MIME types, and byte-signature checks.
+- Generate content-addressed media paths. Resolve and normalize every requested
+  file path beneath `MEDIA_ROOT`; reject traversal and never use a remote
+  filename as a local path.
+- Keep PostgreSQL off public interfaces. Expose the API only through the existing
+  HTTPS reverse proxy; run its container as non-root with a read-only filesystem
+  except explicit media and temporary mounts.
+- Back up the database dump and media directory as one generation. Record the
+  PostgreSQL image digest, encrypt/off-site protect backups, and perform a real
+  restore test before source retirement.
+- Keep generated dumps, exports, reports, media, PostgreSQL data, and local
+  environment files ignored. Run secret scanning against both the final tree and
+  complete published history.
+- Retain the legacy source read-only for 30 days after verified cutover. Its
+  deletion or suspension remains an explicit owner-approved operation after the
+  restore test.
+
 ## Release decision
 
 Do not publish the existing Git history yet. The current tracked tree contains no confirmed live credential, but reachable history contains an old provider-shaped API token in `mobile/.env.example`. Rotate or revoke that Groq credential and remove it from history before creating or pushing a public repository.
@@ -9,6 +45,9 @@ Do not publish the existing Git history yet. The current tracked tree contains n
 No Git remote is currently configured, so this checkout does not appear to have been pushed from its present configuration.
 
 ## Findings
+
+The findings below describe repository history and the pre-migration
+implementation. They are not current setup instructions.
 
 ### High: credential in reachable Git history
 

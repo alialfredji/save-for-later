@@ -504,14 +504,14 @@ Show sections only when data exists:
 For `item_type = note`, open directly into the user-owned note editor. There is
 no captured-content section and no payload text to keep synchronized.
 
-## Decisions still required before implementation
+## Resolved implementation decisions
 
-1. Does saving the same platform item twice create two independent notes or
-   update one existing item?
-2. Should downloaded media be mandatory before `complete`, or can extraction be
-   complete while media download continues separately?
-3. What maximum comment count, transcript size, and media count should be stored
-   per item?
-4. Are locally downloaded media objects deleted when their saved item is deleted?
-5. Should engagement be only the latest snapshot, or will historical snapshots
-   be needed later?
+- Saving the same platform item twice creates independent notes. Transport retry
+  deduplication uses the queue action's `Idempotency-Key` and does not impose a
+  source uniqueness constraint.
+- Extraction may be `complete` while media archival continues separately.
+- Each item is limited to 50 media entries, 500 comments, and 1 MiB of transcript
+  text across its media.
+- Item deletion does not immediately delete shared content-addressed media.
+  Reference-aware garbage collection can be added later.
+- Engagement represents the latest captured snapshot only.

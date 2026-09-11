@@ -1,0 +1,145 @@
+import { z } from 'zod';
+import { ApiError } from '../errors.js';
+
+export const MAX_MEDIA_ITEMS = 50;
+export const MAX_COMMENTS = 500;
+export const MAX_TRANSCRIPT_BYTES = 1024 * 1024;
+
+const boundedString = z.string().max(100_000);
+const nullableUrl = z.url().max(4096).nullable().optional();
+const nullableString = (max = 2000) => z.string().max(max).nullable().optional();
+const isoDate = z.iso.datetime({ offset: true });
+
+const transcriptSchema = z.object({
+  status: z.string().min(1).max(64),
+  text: z.string().max(MAX_TRANSCRIPT_BYTES).optional(),
+  language: nullableString(64),
+  segments: z.array(z.record(z.string(), z.unknown())).max(10_000).optional(),
+}).strict();
+
+const authorSchema = z.object({
+  platformId: nullableString(),
+  name: nullableString(),
+  handle: nullableString(),
+  profileUrl: nullableUrl,
+  avatar: z.object({ sourceUrl: z.url().max(4096), storagePath: nullableString(1024) }).strict().optional(),
+}).strict();
+
+const mediaSchema = z.object({
+  id: z.string().min(1).max(256),
+  type: z.string().min(1).max(64),
+  sourceUrl: nullableUrl,
+  storagePath: nullableString(1024),
+  thumbnailSourceUrl: nullableUrl,
+  thumbnailStoragePath: nullableString(1024),
+  width: z.number().int().nonnegative().nullable().optional(),
+  height: z.number().int().nonnegative().nullable().optional(),
+  durationSeconds: z.number().nonnegative().nullable().optional(),
+  altText: nullableString(10_000),
+  position: z.number().int().nonnegative(),
+  transcript: transcriptSchema.optional(),
+}).strict();
+
+const commentSchema = z.object({
+  id: nullableString(),
+  parentId: nullableString(),
+  author: authorSchema.omit({ avatar: true }).optional(),
+  text: boundedString,
+  createdAt: isoDate.nullable().optional(),
+  likes: z.number().int().nonnegative().nullable().optional(),
+  position: z.number().int().nonnegative(),
+}).strict();
+
+export const payloadSchema = z.object({
+  schemaVersion: z.literal(1),
+  content: z.object({ text: boundedString.optional(), createdAt: isoDate.nullable().optional(), language: nullableString(64) }).strict().optional(),
+  author: authorSchema.optional(),
+  engagement: z.object({
+    views: z.number().int().nonnegative().nullable().optional(),
+    likes: z.number().int().nonnegative().nullable().optional(),
+    comments: z.number().int().nonnegative().nullable().optional(),
+    shares: z.number().int().nonnegative().nullable().optional(),
+    reposts: z.number().int().nonnegative().nullable().optional(),
+    quotes: z.number().int().nonnegative().nullable().optional(),
+    saves: z.number().int().nonnegative().nullable().optional(),
+    capturedAt: isoDate,
+  }).strict().optional(),
+  media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  comments: z.object({
+    status: z.string().min(1).max(64),
+    capturedCount: z.number().int().nonnegative(),
+    reportedCount: z.number().int().nonnegative().nullable().optional(),
+    truncated: z.boolean(),
+    items: z.array(commentSchema).max(MAX_COMMENTS),
+  }).strict().optional(),
+  links: z.array(z.object({
+    type: z.string().min(1).max(64),
+    url: z.url().max(4096),
+    title: nullableString(10_000),
+    description: nullableString(50_000),
+  }).strict()).max(500).optional(),
+  processing: z.object({
+    processorVersion: z.number().int().positive(),
+    attempts: z.number().int().nonnegative(),
+    lastAttemptAt: isoDate.nullable().optional(),
+    issues: z.array(z.object({
+      stage: z.string().min(1).max(128),
+      code: z.string().min(1).max(128),
+      message: z.string().min(1).max(2000),
+      retryable: z.boolean(),
+    }).strict()).max(100),
+  }).strict().optional(),
+}).strict().superRefine((payload, context) => {
+  const bytes = (payload.media ?? []).reduce((total, media) => {
+    const transcript = media.transcript;
+    return total + Buffer.byteLength(transcript?.text ?? '') + Buffer.byteLength(JSON.stringify(transcript?.segments ?? []));
+  }, 0);
+  if (bytes > MAX_TRANSCRIPT_BYTES) context.addIssue({ code: 'custom', message: 'Total transcript text exceeds 1 MiB' });
+});
+
+const savedItemObjectSchema = z.object({
+  itemType: z.enum(['note', 'link', 'social']),
+  platform: z.string().min(1).max(128).nullable().optional(),
+  sourceUrl: nullableUrl,
+  canonicalUrl: nullableUrl,
+  platformItemId: nullableString(),
+  processStatus: z.enum(['pending', 'processing', 'complete', 'partial', 'failed']),
+  annotation: z.string().max(100_000),
+  payload: payloadSchema,
+  tags: z.array(z.string().min(1).max(100)).max(100),
+}).strict();
+
+const createSavedItemObjectSchema = savedItemObjectSchema.extend({
+  processStatus: savedItemObjectSchema.shape.processStatus.default('pending'),
+  annotation: savedItemObjectSchema.shape.annotation.default(''),
+  tags: savedItemObjectSchema.shape.tags.default([]),
+});
+
+export const createSavedItemSchema = createSavedItemObjectSchema.superRefine((item, context) => {
+  if (item.itemType === 'social' && !item.platform) context.addIssue({ code: 'custom', path: ['platform'], message: 'Social items require a platform' });
+  if (item.itemType !== 'note' && !item.sourceUrl) context.addIssue({ code: 'custom', path: ['sourceUrl'], message: 'Link and social items require a source URL' });
+});
+
+export const patchSavedItemSchema = savedItemObjectSchema.partial().strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required');
+export type CreateSavedItem = z.infer<typeof createSavedItemSchema>;
+export type CanonicalPayload = z.infer<typeof payloadSchema>;
+
+export function parsePayload(value: unknown): CanonicalPayload {
+  if (typeof value === 'object' && value !== null && 'schemaVersion' in value && (value as { schemaVersion?: unknown }).schemaVersion !== 1) {
+    throw new ApiError(409, 'UNSUPPORTED_SCHEMA_VERSION', 'Unsupported payload schema version');
+  }
+  const result = payloadSchema.safeParse(value);
+  if (!result.success) throw result.error;
+  return result.data;
+}
+
+export type SavedItem = CreateSavedItem & { id: string; createdAt: string; updatedAt: string };
+
+export function mapSavedItem(row: any): SavedItem {
+  return {
+    id: String(row.id), itemType: row.item_type, platform: row.platform, sourceUrl: row.source_url,
+    canonicalUrl: row.canonical_url, platformItemId: row.platform_item_id, processStatus: row.process_status,
+    annotation: row.annotation, payload: row.payload, tags: row.tags, createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}

@@ -66,7 +66,13 @@ import {
   runCaptureEnrichment,
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
-import { transcribeAudio } from './lib/supabase';
+import {
+  authenticatedFileSource,
+  checkApiConnection,
+  getApiConfig,
+  saveApiConfig,
+  transcribeAudio,
+} from './lib/api';
 
 const EMPTY_SHARE_STATE = {
   clearSharedPayloads: () => {},
@@ -168,25 +174,24 @@ function successHaptic() {
 function notePresentation(item) {
   const payload = item.payload || {};
   const sourceContent = payload.content || {};
-  const fallbackText = payload.text?.trim() || '';
-  const isCapture = payload.kind === 'share_capture';
-  const firstLineBreak = fallbackText.indexOf('\n');
+  const fallbackText = (item.annotation || sourceContent.text || '').trim();
+  const isCapture = item.itemType !== 'note';
+  const sourceText = sourceContent.text?.trim() || '';
+  const firstLineBreak = (isCapture ? sourceText : fallbackText).indexOf('\n');
   const title = isCapture
-    ? sourceContent.title?.trim() || payload.source || 'Saved link'
+    ? sourceText.split('\n')[0]?.trim() || item.platform || 'Saved link'
     : (firstLineBreak === -1
         ? fallbackText
         : fallbackText.slice(0, firstLineBreak).trim()) || 'Untitled';
   const body = isCapture
-    ? sourceContent.body?.trim() ||
-      payload.transcript?.text?.trim() ||
-      payload.capture?.submitted_url ||
-      payload.submitted_url ||
-      fallbackText
+    ? firstLineBreak === -1
+      ? item.canonicalUrl || item.sourceUrl || ''
+      : sourceText.slice(firstLineBreak + 1).trim()
     : firstLineBreak === -1
       ? ''
       : fallbackText.slice(firstLineBreak + 1).trim();
 
-  return { body, isCapture, source: payload.source, title };
+  return { body, isCapture, source: item.platform, title };
 }
 
 function NativePage({ children, onBack }) {
@@ -257,7 +262,7 @@ function NotePreview({ item, onPress }) {
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
   const syncFailed = item._syncStatus === 'failed';
-  const enrichmentState = item.payload?.jobs?.enrichment?.state;
+  const enrichmentState = item.processStatus;
 
   return (
     <Pressable
@@ -294,7 +299,7 @@ function NotePreview({ item, onPress }) {
         </Text>
       )}
       <View style={styles.noteMeta}>
-        <Text style={styles.noteDate}>{formatNoteDate(item.created_at)}</Text>
+        <Text style={styles.noteDate}>{formatNoteDate(item.createdAt)}</Text>
         <View
           accessibilityLabel={
             isSynced
@@ -327,7 +332,15 @@ function NotePreview({ item, onPress }) {
   );
 }
 
-function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
+function HomeScreen({
+  items,
+  loading,
+  error,
+  onAdd,
+  onOpen,
+  onRefresh,
+  onSettings,
+}) {
   return (
     <SafeAreaView
       style={styles.screen}
@@ -335,18 +348,32 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
     >
       <View style={styles.homeHeader}>
         <Text style={styles.title}>Saved</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Add new saved item"
-          hitSlop={8}
-          onPress={onAdd}
-          style={({ pressed }) => [
-            styles.addButton,
-            pressed && styles.buttonPressed,
-          ]}
-        >
-          <Ionicons color="#ffffff" name="add" size={24} />
-        </Pressable>
+        <View style={styles.detailActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="API settings"
+            hitSlop={8}
+            onPress={onSettings}
+            style={({ pressed }) => [
+              styles.detailIconButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#333330" name="settings-outline" size={22} />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add new saved item"
+            hitSlop={8}
+            onPress={onAdd}
+            style={({ pressed }) => [
+              styles.addButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#ffffff" name="add" size={24} />
+          </Pressable>
+        </View>
       </View>
 
       {loading && items.length === 0 ? (
@@ -381,18 +408,98 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
   );
 }
 
-function CapturedContext({ payload }) {
-  if (payload?.kind !== 'share_capture') {
+function SettingsScreen({ initialConfig, onClose, onSaved }) {
+  const [apiUrl, setApiUrl] = useState(initialConfig.apiUrl || '');
+  const [token, setToken] = useState(initialConfig.token || '');
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (!(await checkApiConnection({ apiUrl, token: token.trim() }))) {
+        throw new Error('The API URL or access token was rejected.');
+      }
+      const config = await saveApiConfig({ apiUrl, token });
+      onSaved(config);
+    } catch (saveError) {
+      Alert.alert('Could not connect', saveError.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <SafeAreaView
+      style={styles.screen}
+      edges={['top', 'right', 'bottom', 'left']}
+    >
+      <View style={styles.editorHeader}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onClose}
+          style={styles.headerButton}
+        >
+          <Text style={styles.headerButtonText}>Cancel</Text>
+        </Pressable>
+        <Text style={styles.detailTitle}>API settings</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={save}
+          style={styles.headerButton}
+        >
+          <Text style={styles.saveText}>{saving ? 'Testing…' : 'Save'}</Text>
+        </Pressable>
+      </View>
+      <View style={styles.settingsContent}>
+        <Text style={styles.contextLabel}>API URL</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+          onChangeText={setApiUrl}
+          placeholder="https://api.example.com"
+          style={styles.settingsInput}
+          value={apiUrl}
+        />
+        <Text style={styles.contextLabel}>Access token</Text>
+        <TextInput
+          autoCapitalize="none"
+          autoCorrect={false}
+          onChangeText={setToken}
+          placeholder="Paste the server API token"
+          secureTextEntry
+          style={styles.settingsInput}
+          value={token}
+        />
+        <Text style={styles.emptyBody}>
+          The token is stored in the device keychain and is never bundled in the
+          app.
+        </Text>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function CapturedContext({ item }) {
+  const payload = item.payload || {};
+  if (item.itemType === 'note') {
     return null;
   }
 
   const media = payload.media || [];
-  const transcript = payload.transcript;
-  const relations = payload.related_items?.length
-    ? payload.related_items
-    : payload.relations || [];
+  const transcripts = media
+    .map((entry) => entry.transcript)
+    .filter((entry) => entry?.text);
+  const comments = payload.comments?.items || [];
+  const links = payload.links || [];
 
-  if (media.length === 0 && !transcript?.text && relations.length === 0) {
+  if (
+    media.length === 0 &&
+    transcripts.length === 0 &&
+    comments.length === 0 &&
+    links.length === 0
+  ) {
     return null;
   }
 
@@ -402,21 +509,26 @@ function CapturedContext({ payload }) {
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Media</Text>
           {media.map((entry, index) => (
-            <View key={`${entry.remoteUrl}-${index}`} style={styles.mediaItem}>
-              {(entry.kind === 'video' || entry.kind === 'gif'
-                ? entry.thumbnailUrl
-                : entry.kind === 'audio'
+            <View
+              key={`${entry.id || entry.sourceUrl}-${index}`}
+              style={styles.mediaItem}
+            >
+              {(entry.type === 'video' || entry.type === 'gif'
+                ? entry.thumbnailStoragePath || entry.thumbnailSourceUrl
+                : entry.type === 'audio'
                   ? null
-                  : entry.remoteUrl) && (
+                  : entry.storagePath || entry.sourceUrl) && (
                 <Image
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
                   resizeMode="contain"
-                  source={{
-                    uri:
-                      entry.kind === 'video' || entry.kind === 'gif'
-                        ? entry.thumbnailUrl
-                        : entry.remoteUrl,
-                  }}
+                  source={authenticatedFileSource(
+                    entry.type === 'video' || entry.type === 'gif'
+                      ? entry.thumbnailStoragePath
+                      : entry.storagePath,
+                    entry.type === 'video' || entry.type === 'gif'
+                      ? entry.thumbnailSourceUrl
+                      : entry.sourceUrl,
+                  )}
                   style={styles.contextImage}
                 />
               )}
@@ -425,25 +537,39 @@ function CapturedContext({ payload }) {
         </View>
       )}
 
-      {transcript?.text && (
-        <View style={styles.contextSection}>
+      {transcripts.map((transcript, index) => (
+        <View key={`transcript-${index}`} style={styles.contextSection}>
           <Text style={styles.contextLabel}>Transcript</Text>
           <Text selectable style={styles.contextText}>
             {transcript.text}
           </Text>
         </View>
-      )}
+      ))}
 
-      {relations.length > 0 && (
+      {comments.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Conversation</Text>
-          {relations.map((relation, index) => (
+          <Text style={styles.contextLabel}>Comments</Text>
+          {comments.map((comment, index) => (
             <Text
-              key={`${relation.type || 'relation'}-${index}`}
+              key={`${comment.id || 'comment'}-${index}`}
               selectable
               style={styles.relationText}
             >
-              {relation.content?.body || relation.text || ''}
+              {comment.text || ''}
+            </Text>
+          ))}
+        </View>
+      )}
+      {links.length > 0 && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Links</Text>
+          {links.map((link, index) => (
+            <Text
+              key={`${link.url}-${index}`}
+              selectable
+              style={styles.relationText}
+            >
+              {link.title || link.description || link.url}
             </Text>
           ))}
         </View>
@@ -457,7 +583,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
   const [tagText, setTagText] = useState('');
   const [savingTag, setSavingTag] = useState(false);
   const [editingComment, setEditingComment] = useState(false);
-  const [commentText, setCommentText] = useState(item.payload?.comment || '');
+  const [commentText, setCommentText] = useState(item.annotation || '');
   const [savingComment, setSavingComment] = useState(false);
   const tags = item.tags || [];
   const { body, isCapture, source, title } = notePresentation(item);
@@ -511,7 +637,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
     setSavingComment(true);
     try {
       const updatedItem = await updateSavedItem(item, {
-        payload: { ...item.payload, comment: commentText.trim() },
+        annotation: commentText.trim(),
       });
       onUpdate(updatedItem);
       setEditingComment(false);
@@ -694,7 +820,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
             {body}
           </Text>
         ) : null}
-        {item.payload?.jobs?.enrichment?.state === 'failed' && (
+        {item.processStatus === 'failed' && (
           <Pressable
             accessibilityRole="button"
             onPress={onRetry}
@@ -706,7 +832,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
             <Text style={styles.retryButtonText}>Retry captured context</Text>
           </Pressable>
         )}
-        <CapturedContext payload={item.payload} />
+        <CapturedContext item={item} />
         <View style={styles.commentSection}>
           <View style={styles.commentHeader}>
             <Text style={styles.contextLabel}>Your comment</Text>
@@ -750,7 +876,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
                   accessibilityRole="button"
                   accessibilityLabel="Cancel editing comment"
                   onPress={() => {
-                    setCommentText(item.payload?.comment || '');
+                    setCommentText(item.annotation || '');
                     setEditingComment(false);
                   }}
                   style={({ pressed }) => [
@@ -786,7 +912,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
           </Text>
         )}
         <Text style={styles.detailDate}>
-          Updated {formatNoteDate(item.updated_at || item.created_at)}
+          Updated {formatNoteDate(item.updatedAt || item.createdAt)}
         </Text>
       </KeyboardAwareScrollView>
     </SafeAreaView>
@@ -797,7 +923,7 @@ const EditorScreen = forwardRef(function EditorScreen(
   { item, onClose, onSaved },
   ref,
 ) {
-  const initialText = item?.payload?.text || '';
+  const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
   const [selection, setSelection] = useState({
     start: initialText.length,
@@ -1177,7 +1303,7 @@ const EditorScreen = forwardRef(function EditorScreen(
     try {
       const manualCapture = item ? null : buildManualCapture(text);
       const savedItem = item
-        ? await updateSavedItem(item, { text })
+        ? await updateSavedItem(item, { annotation: text })
         : manualCapture
           ? await createSavedPayload(manualCapture)
           : await createSavedItem(text);
@@ -1383,6 +1509,8 @@ function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
 export default function App() {
   const editorRef = useRef(null);
   const [screen, setScreen] = useState('home');
+  const [apiConfig, setApiConfig] = useState({ apiUrl: '', token: '' });
+  const [configLoaded, setConfigLoaded] = useState(false);
   const [items, setItems] = useState([]);
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1398,6 +1526,13 @@ export default function App() {
     sharedPayloads,
   } = useIncomingShareSafe();
 
+  useEffect(() => {
+    getApiConfig()
+      .then(setApiConfig)
+      .catch((configError) => setError(configError.message))
+      .finally(() => setConfigLoaded(true));
+  }, []);
+
   const loadItems = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -1411,6 +1546,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!configLoaded || !apiConfig.apiUrl || !apiConfig.token) {
+      return undefined;
+    }
     let active = true;
     const unsubscribe = subscribeSavedItems((savedItems) => {
       if (active) {
@@ -1440,7 +1578,7 @@ export default function App() {
       unsubscribe();
       stopLocalFirstSync();
     };
-  }, []);
+  }, [apiConfig, configLoaded]);
 
   useEffect(() => {
     if (sharedPayloads.length === 0) {
@@ -1549,7 +1687,11 @@ export default function App() {
   const retryEnrichment = async (item) => {
     try {
       const updatedItem = await updateSavedItem(item, {
+        processStatus: 'pending',
         payload: retryCapturePayload(item.payload),
+        _capture: item._capture
+          ? { ...item._capture, state: 'pending' }
+          : item._capture,
       });
       replaceItem(updatedItem);
     } catch (retryError) {
@@ -1599,6 +1741,7 @@ export default function App() {
             onAdd={addItem}
             onOpen={openItem}
             onRefresh={loadItems}
+            onSettings={() => setScreen('settings')}
           />
         )}
         <Modal
@@ -1613,6 +1756,22 @@ export default function App() {
             item={selectedItem}
             onClose={closeEditor}
             onSaved={handleSaved}
+          />
+        </Modal>
+        <Modal
+          animationType="slide"
+          onRequestClose={() => setScreen('home')}
+          presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+          visible={configLoaded && (screen === 'settings' || !apiConfig.token)}
+        >
+          <SettingsScreen
+            initialConfig={apiConfig}
+            onClose={() => setScreen('home')}
+            onSaved={(config) => {
+              setApiConfig(config);
+              setScreen('home');
+              setLoading(true);
+            }}
           />
         </Modal>
       </SafeAreaProvider>
@@ -1650,6 +1809,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 21,
     backgroundColor: '#1d1d1f',
+  },
+  settingsContent: {
+    paddingHorizontal: 22,
+    paddingTop: 28,
+    gap: 10,
+  },
+  settingsInput: {
+    minHeight: 48,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    borderRadius: 10,
+    backgroundColor: '#ffffff',
+    color: '#262626',
+    fontSize: 15,
+    marginBottom: 14,
+    paddingHorizontal: 12,
   },
   buttonPressed: {
     opacity: 0.62,

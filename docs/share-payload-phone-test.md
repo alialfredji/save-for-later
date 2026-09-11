@@ -1,5 +1,9 @@
 # Share payload phone test
 
+> **Historical test record:** Supabase references below describe the system under
+> test at that time. For current physical-device setup and acceptance testing,
+> use `docs/phone-testing.md`.
+
 This build saves one `saved_items` row whenever Expo receives a share. The test
 matrix from `docs/links.md` is YouTube, X, LinkedIn, Instagram, Threads, TikTok,
 Substack, Reddit, Pinterest, and generic websites opened in Safari.

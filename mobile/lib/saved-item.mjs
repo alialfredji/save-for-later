@@ -1,0 +1,311 @@
+const ITEM_TYPES = new Set(['note', 'link', 'social']);
+const PROCESS_STATUSES = new Set([
+  'pending',
+  'processing',
+  'complete',
+  'partial',
+  'failed',
+]);
+
+export const MAX_MEDIA = 50;
+export const MAX_COMMENTS = 500;
+export const MAX_TRANSCRIPT_LENGTH = 1024 * 1024;
+
+function text(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+function number(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function isoDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function compact(object) {
+  return Object.fromEntries(
+    Object.entries(object).filter(
+      ([, value]) => value !== null && value !== undefined,
+    ),
+  );
+}
+
+function mediaEntry(entry, index) {
+  const transcript = entry.transcript || null;
+  return compact({
+    id: text(entry.id) || `media-${index + 1}`,
+    type: text(entry.type || entry.kind) || 'image',
+    sourceUrl: text(entry.sourceUrl || entry.remoteUrl),
+    storagePath: text(entry.storagePath),
+    thumbnailSourceUrl: text(entry.thumbnailSourceUrl || entry.thumbnailUrl),
+    thumbnailStoragePath: text(entry.thumbnailStoragePath),
+    width: number(entry.width),
+    height: number(entry.height),
+    durationSeconds: number(entry.durationSeconds),
+    altText: text(entry.altText),
+    position: number(entry.position) ?? index,
+    transcript: transcript
+      ? compact({
+          status: text(transcript.status || transcript.state) || 'partial',
+          text: text(transcript.text)?.slice(0, MAX_TRANSCRIPT_LENGTH),
+          language: text(transcript.language),
+          segments: Array.isArray(transcript.segments)
+            ? transcript.segments
+            : [],
+        })
+      : undefined,
+  });
+}
+
+function linksFrom(result) {
+  return (result.links || result.relations || [])
+    .map((entry) =>
+      compact({
+        type: text(entry.type) || 'related',
+        url: text(entry.url || entry.canonicalUrl || entry.originalUrl),
+        title: text(entry.title || entry.content?.title),
+        description: text(
+          entry.description || entry.content?.body || entry.text,
+        ),
+      }),
+    )
+    .filter((entry) => entry.url);
+}
+
+function commentsFrom(result) {
+  const provided = result.comments;
+  const candidates = Array.isArray(provided?.items)
+    ? provided.items
+    : Array.isArray(result.conversation)
+      ? result.conversation
+      : (result.relations || []).filter(
+          (entry) =>
+            /comment|reply|conversation/i.test(entry.type || '') &&
+            (entry.text || entry.content?.body),
+        );
+  const items = candidates.slice(0, MAX_COMMENTS).map((entry, index) => ({
+    id: text(entry.id || entry.objectId),
+    parentId: text(entry.parentId),
+    author:
+      entry.author || entry.authorName
+        ? compact({
+            platformId: text(entry.author?.platformId || entry.authorId),
+            name: text(entry.author?.name || entry.authorName || entry.author),
+            handle: text(entry.author?.handle || entry.authorHandle),
+            profileUrl: text(entry.author?.profileUrl || entry.authorUrl),
+          })
+        : undefined,
+    text: text(entry.text || entry.content?.body) || '',
+    createdAt: isoDate(entry.createdAt || entry.publishedAt),
+    likes: number(entry.likes),
+    position: number(entry.position) ?? index,
+  }));
+  if (!items.length) return undefined;
+  const reportedCount = number(provided?.reportedCount);
+  const truncated =
+    Boolean(provided?.truncated) ||
+    candidates.length > MAX_COMMENTS ||
+    (reportedCount !== null && reportedCount > items.length);
+  return {
+    status: provided?.status || (truncated ? 'partial' : 'complete'),
+    capturedCount: items.length,
+    reportedCount,
+    truncated,
+    items,
+  };
+}
+
+function engagementFrom(content, capturedAt) {
+  const stats = content?.stats || {};
+  const engagement = compact({
+    views: number(stats.views),
+    likes: number(stats.likes),
+    comments: number(stats.comments ?? stats.replies),
+    shares: number(stats.shares),
+    reposts: number(stats.reposts ?? stats.retweets),
+    quotes: number(stats.quotes),
+    saves: number(stats.saves ?? stats.bookmarks),
+  });
+  return Object.keys(engagement).length
+    ? { ...engagement, capturedAt: capturedAt || new Date().toISOString() }
+    : undefined;
+}
+
+export function canonicalPayloadFromExtraction(result, previous = {}) {
+  const content = result.content || {};
+  const body = text(content.text || content.body);
+  const title = text(content.title);
+  const contentText = [title, body && body !== title ? body : null]
+    .filter(Boolean)
+    .join('\n\n');
+  const media = (result.media || []).slice(0, MAX_MEDIA).map(mediaEntry);
+
+  if (result.transcript?.text && media.length) {
+    const target = media.find((entry) => entry.type === 'video') || media[0];
+    target.transcript = compact({
+      status:
+        text(result.transcript.status || result.transcript.state) || 'complete',
+      text: text(result.transcript.text)?.slice(0, MAX_TRANSCRIPT_LENGTH),
+      language: text(result.transcript.language),
+      segments: Array.isArray(result.transcript.segments)
+        ? result.transcript.segments
+        : [],
+    });
+  }
+
+  const issues = [...(previous.processing?.issues || [])];
+  for (const warning of result.warnings || []) {
+    issues.push({
+      stage: 'extraction',
+      code: 'PUBLIC_DATA_LIMITED',
+      message: String(warning),
+      retryable: true,
+    });
+  }
+
+  return compact({
+    schemaVersion: 1,
+    content: contentText
+      ? compact({
+          text: contentText,
+          createdAt: isoDate(content.createdAt || content.publishedAt),
+          language: text(content.language),
+        })
+      : undefined,
+    author:
+      content.author || content.authorHandle
+        ? compact({
+            platformId: text(content.authorId),
+            name: text(content.author),
+            handle: text(content.authorHandle),
+            profileUrl: text(content.authorUrl),
+            avatar: content.authorAvatar
+              ? { sourceUrl: text(content.authorAvatar) }
+              : undefined,
+          })
+        : undefined,
+    engagement: engagementFrom(content, result.capturedAt),
+    media: media.length ? media : undefined,
+    comments: commentsFrom(result),
+    links: linksFrom(result).length ? linksFrom(result) : undefined,
+    processing: {
+      processorVersion: 1,
+      attempts: (previous.processing?.attempts || 0) + 1,
+      lastAttemptAt: new Date().toISOString(),
+      issues,
+    },
+  });
+}
+
+export function normalizeSavedItem(input) {
+  const legacy = input?.payload || {};
+  const identity = legacy.identity || {};
+  const sourceUrl = text(
+    input.sourceUrl || legacy.capture?.submitted_url || legacy.submitted_url,
+  );
+  const platform = text(input.platform || identity.platform);
+  const itemType = ITEM_TYPES.has(input.itemType)
+    ? input.itemType
+    : platform && platform !== 'web'
+      ? 'social'
+      : sourceUrl
+        ? 'link'
+        : 'note';
+  const legacyJob = legacy.jobs?.enrichment;
+  const processStatus = PROCESS_STATUSES.has(input.processStatus)
+    ? input.processStatus
+    : legacyJob?.state === 'running'
+      ? 'processing'
+      : PROCESS_STATUSES.has(legacyJob?.state)
+        ? legacyJob.state
+        : itemType !== 'note'
+          ? 'pending'
+          : 'complete';
+  const canonicalPayload =
+    legacy.schemaVersion === 1
+      ? legacy
+      : itemType !== 'note'
+        ? canonicalPayloadFromExtraction(legacy, {})
+        : { schemaVersion: 1 };
+  const annotation =
+    text(
+      input.annotation ?? (itemType === 'note' ? legacy.text : legacy.comment),
+    ) || '';
+
+  return {
+    ...input,
+    _capture:
+      input._capture ||
+      (itemType !== 'note'
+        ? {
+            sourceUrl,
+            source: text(legacy.source) || platform,
+            identity,
+            state: legacyJob?.state || input.processStatus || 'pending',
+            attempts: legacyJob?.attempts || 0,
+          }
+        : undefined),
+    itemType,
+    platform: itemType === 'social' ? platform : null,
+    sourceUrl,
+    canonicalUrl: text(
+      input.canonicalUrl || identity.canonicalUrl || sourceUrl,
+    ),
+    platformItemId: text(
+      input.platformItemId || identity.platformItemId || identity.objectId,
+    ),
+    processStatus,
+    annotation,
+    payload: canonicalPayload,
+    tags: Array.isArray(input.tags) ? input.tags : [],
+    createdAt: input.createdAt || input.created_at,
+    updatedAt: input.updatedAt || input.updated_at,
+  };
+}
+
+export function validateSavedItem(item) {
+  const issues = [];
+  if (!ITEM_TYPES.has(item.itemType)) issues.push('invalid itemType');
+  if (!PROCESS_STATUSES.has(item.processStatus))
+    issues.push('invalid processStatus');
+  if (item.itemType === 'social' && !item.platform)
+    issues.push('social item requires platform');
+  if (item.payload?.schemaVersion !== 1)
+    issues.push('invalid payload schemaVersion');
+  if ((item.payload?.media || []).length > MAX_MEDIA)
+    issues.push('too many media items');
+  if ((item.payload?.comments?.items || []).length > MAX_COMMENTS)
+    issues.push('too many comments');
+  const transcriptBytes = (item.payload?.media || []).reduce(
+    (total, media) =>
+      total +
+      new TextEncoder().encode(media.transcript?.text || '').length +
+      new TextEncoder().encode(JSON.stringify(media.transcript?.segments || []))
+        .length,
+    0,
+  );
+  if (transcriptBytes > MAX_TRANSCRIPT_LENGTH)
+    issues.push('transcript exceeds 1 MiB');
+  return issues;
+}
+
+export function writableSavedItem(item) {
+  const normalized = normalizeSavedItem(item);
+  const issues = validateSavedItem(normalized);
+  if (issues.length)
+    throw new Error(`Invalid saved item: ${issues.join(', ')}`);
+  return {
+    itemType: normalized.itemType,
+    platform: normalized.platform,
+    sourceUrl: normalized.sourceUrl,
+    canonicalUrl: normalized.canonicalUrl,
+    platformItemId: normalized.platformItemId,
+    processStatus: normalized.processStatus,
+    annotation: normalized.annotation,
+    payload: normalized.payload,
+    tags: normalized.tags,
+  };
+}

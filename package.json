@@ -2,20 +2,19 @@
   "name": "save-for-later",
   "version": "1.0.0",
   "scripts": {
-    "lint": "npm --prefix mobile run lint",
+    "lint": "npm --prefix api run lint && npm --prefix mobile run lint",
     "format": "npm --prefix mobile run format",
     "format:check": "npm --prefix mobile run format:check",
-    "check": "npm --prefix mobile run check",
-    "supabase:start": "supabase start",
-    "supabase:stop": "supabase stop",
-    "supabase:status": "supabase status",
-    "supabase:reset": "supabase db reset",
-    "supabase:functions": "supabase functions serve transcribe-audio --env-file supabase/.env.local",
+    "check": "npm --prefix api run typecheck && npm --prefix api test && npm --prefix mobile run check",
+    "api:dev": "npm --prefix api run dev",
+    "api:start": "npm --prefix api run start",
+    "api:test": "npm --prefix api test",
+    "db:up": "docker compose --env-file api/.env -f api/docker-compose.yml up -d --build",
+    "db:down": "docker compose --env-file api/.env -f api/docker-compose.yml down",
+    "db:migrate": "npm --prefix api run migrate",
+    "db:logs": "docker compose --env-file api/.env -f api/docker-compose.yml logs -f api postgres",
     "mobile:ios:device": "npm --prefix mobile run ios:device",
     "mobile:start": "npm --prefix mobile run start:dev-client"
   },
-  "private": true,
-  "devDependencies": {
-    "supabase": "^2.117.0"
-  }
+  "private": true
 }

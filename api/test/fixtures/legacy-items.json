@@ -1,0 +1,220 @@
+[
+  {
+    "name": "personal note moves text to annotation",
+    "legacy": {
+      "id": "1",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-01T10:00:00.000Z",
+      "updated_at": "2026-01-01T10:00:00.000Z",
+      "payload": { "text": "Remember this idea" },
+      "tags": ["idea"]
+    },
+    "expected": {
+      "item_type": "note",
+      "platform": null,
+      "annotation": "Remember this idea",
+      "process_status": "complete",
+      "payload": { "schemaVersion": 1 }
+    }
+  },
+  {
+    "name": "generic link remains a link",
+    "legacy": {
+      "id": "2",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-02T10:00:00.000Z",
+      "updated_at": "2026-01-02T11:00:00.000Z",
+      "payload": {
+        "url": "https://example.com/article?ref=source",
+        "canonicalUrl": "https://example.com/article",
+        "title": "An article",
+        "description": "Useful context"
+      },
+      "tags": ["reading"]
+    },
+    "expected": {
+      "item_type": "link",
+      "platform": null,
+      "source_url": "https://example.com/article?ref=source",
+      "canonical_url": "https://example.com/article",
+      "payload": {
+        "schemaVersion": 1,
+        "content": { "text": "An article\n\nUseful context" }
+      }
+    }
+  },
+  {
+    "name": "YouTube transcript attaches to video",
+    "legacy": {
+      "id": "3",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-03T10:00:00.000Z",
+      "updated_at": "2026-01-03T10:05:00.000Z",
+      "payload": {
+        "kind": "share_capture",
+        "version": 2,
+        "submitted_url": "https://www.youtube.com/watch?v=abc123",
+        "resolved_url": "https://www.youtube.com/watch?v=abc123",
+        "identity": {
+          "platform": "youtube",
+          "objectId": "abc123",
+          "canonicalUrl": "https://www.youtube.com/watch?v=abc123"
+        },
+        "content": {
+          "title": "Video title",
+          "description": "Video description",
+          "author": "Example channel"
+        },
+        "viewCount": 120,
+        "videos": [{ "url": "https://cdn.example.com/video.mp4", "thumbnailUrl": "https://cdn.example.com/video.jpg" }],
+        "transcript": "Spoken words"
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "youtube",
+      "platform_item_id": "abc123",
+      "payload": {
+        "media": [{
+          "type": "video",
+          "position": 0,
+          "transcript": { "status": "complete", "text": "Spoken words" }
+        }],
+        "engagement": { "views": 120 }
+      }
+    }
+  },
+  {
+    "name": "Instagram carousel stays ordered",
+    "legacy": {
+      "id": "4",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-04T10:00:00.000Z",
+      "updated_at": "2026-01-04T10:00:00.000Z",
+      "payload": {
+        "url": "https://www.instagram.com/p/POST1/",
+        "caption": "Carousel caption",
+        "images": ["https://cdn.example.com/one.jpg", "https://cdn.example.com/two.jpg"],
+        "likeCount": 9
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "instagram",
+      "payload": {
+        "media": [{ "type": "image", "position": 0 }, { "type": "image", "position": 1 }],
+        "engagement": { "likes": 9 }
+      }
+    }
+  },
+  {
+    "name": "TikTok metrics use canonical names",
+    "legacy": {
+      "id": "5",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-05T10:00:00.000Z",
+      "updated_at": "2026-01-05T10:00:00.000Z",
+      "payload": {
+        "url": "https://www.tiktok.com/@creator/video/100",
+        "title": "TikTok caption",
+        "playCount": 1000,
+        "diggCount": 25,
+        "commentCount": 4,
+        "shareCount": 3,
+        "collectCount": 2
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "tiktok",
+      "payload": {
+        "engagement": { "views": 1000, "likes": 25, "comments": 4, "shares": 3, "saves": 2 }
+      }
+    }
+  },
+  {
+    "name": "LinkedIn comments become canonical comments",
+    "legacy": {
+      "id": "6",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-06T10:00:00.000Z",
+      "updated_at": "2026-01-06T10:00:00.000Z",
+      "payload": {
+        "url": "https://www.linkedin.com/posts/example-123",
+        "headline": "A post",
+        "comments": [{ "id": "c1", "text": "First", "likes": 1 }]
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "linkedin",
+      "payload": {
+        "comments": {
+          "status": "complete",
+          "capturedCount": 1,
+          "truncated": false,
+          "items": [{ "id": "c1", "text": "First", "likes": 1, "position": 0 }]
+        }
+      }
+    }
+  },
+  {
+    "name": "Threads replies preserve partial completeness",
+    "legacy": {
+      "id": "7",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-07T10:00:00.000Z",
+      "updated_at": "2026-01-07T10:00:00.000Z",
+      "payload": {
+        "url": "https://www.threads.net/@creator/post/ABC",
+        "body": "Root thread",
+        "replyCount": 3,
+        "replies": [{ "id": "r1", "text": "Available reply" }]
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "threads",
+      "process_status": "partial",
+      "payload": {
+        "comments": {
+          "status": "partial",
+          "capturedCount": 1,
+          "reportedCount": 3,
+          "truncated": true
+        }
+      }
+    }
+  },
+  {
+    "name": "X quoted link remains a relationship",
+    "legacy": {
+      "id": "8",
+      "user_id": "00000000-0000-4000-8000-000000000001",
+      "created_at": "2026-01-08T10:00:00.000Z",
+      "updated_at": "2026-01-08T10:00:00.000Z",
+      "payload": {
+        "url": "https://x.com/creator/status/200",
+        "post": { "text": "Post text" },
+        "retweetCount": 7,
+        "quoteCount": 2,
+        "links": [{ "type": "related", "url": "https://x.com/other/status/199", "title": "Quoted post" }]
+      },
+      "tags": []
+    },
+    "expected": {
+      "item_type": "social",
+      "platform": "x",
+      "payload": {
+        "content": { "text": "Post text" },
+        "engagement": { "reposts": 7, "quotes": 2 },
+        "links": [{ "type": "related", "url": "https://x.com/other/status/199", "title": "Quoted post" }]
+      }
+    }
+  }
+]

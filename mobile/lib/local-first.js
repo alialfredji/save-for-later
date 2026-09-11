@@ -2,11 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 
 import {
-  createSavedPayload as publishSavedPayload,
+  createSavedItem as publishSavedItem,
   deleteSavedItem as publishDelete,
   getSavedItems as getCloudItems,
   updateSavedItem as publishUpdate,
-} from './supabase';
+} from './api';
+import {
+  ITEMS_KEY,
+  QUEUE_KEY,
+  migrateStoredState,
+} from './cache-migration.mjs';
+import { normalizeSavedItem } from './saved-item.mjs';
 import {
   addQueueAction,
   completeQueueAction,
@@ -15,8 +21,6 @@ import {
   repairPendingCloudItems,
 } from './sync-queue.mjs';
 
-const ITEMS_KEY = 'saved-items:v1';
-const QUEUE_KEY = 'saved-items-publishing-queue:v1';
 const RETRY_INTERVAL_MS = 15000;
 
 let items = [];
@@ -60,7 +64,7 @@ function serialize(task) {
 
 function sortItems(nextItems) {
   return nextItems.sort(
-    (left, right) => new Date(right.created_at) - new Date(left.created_at),
+    (left, right) => new Date(right.createdAt) - new Date(left.createdAt),
   );
 }
 
@@ -69,12 +73,9 @@ async function loadLocalState() {
     return;
   }
 
-  const [[, storedItems], [, storedQueue]] = await AsyncStorage.multiGet([
-    ITEMS_KEY,
-    QUEUE_KEY,
-  ]);
-  items = storedItems ? JSON.parse(storedItems) : [];
-  queue = storedQueue ? JSON.parse(storedQueue) : [];
+  const stored = await migrateStoredState(AsyncStorage);
+  items = stored.items;
+  queue = stored.queue;
   initialized = true;
   notify();
 }
@@ -85,12 +86,12 @@ function actionCloudId(action) {
   }
 
   const item = items.find((candidate) => candidate._localId === action.localId);
-  return typeof item?.id === 'number' ? item.id : null;
+  return item?.id && item.id !== item._localId ? item.id : null;
 }
 
 async function publishAction(action) {
   if (action.type === 'create') {
-    return publishSavedPayload(action.item.payload);
+    return publishSavedItem(action.item, action.id);
   }
 
   const cloudId = actionCloudId(action);
@@ -103,10 +104,7 @@ async function publishAction(action) {
     return null;
   }
 
-  return publishUpdate(
-    { ...action.item, id: cloudId },
-    { payload: action.item.payload, tags: action.item.tags },
-  );
+  return publishUpdate({ ...action.item, id: cloudId }, action.item);
 }
 
 export async function processPublishingQueue() {
@@ -150,7 +148,7 @@ export async function processPublishingQueue() {
                   ? {
                       ...item,
                       id: cloudItem.id,
-                      created_at: cloudItem.created_at,
+                      createdAt: cloudItem.createdAt,
                       _syncStatus: 'pending',
                     }
                   : syncedItem(cloudItem, action.localId)
@@ -194,7 +192,7 @@ export async function refreshSavedItems() {
     );
     const localByCloudId = new Map(
       items
-        .filter((item) => typeof item.id === 'number')
+        .filter((item) => item.id && item.id !== item._localId)
         .map((item) => [String(item.id), item]),
     );
     const merged = [];
@@ -270,9 +268,9 @@ async function saveLocalItem(item, type) {
     );
     const existingItem = items[existingIndex];
     const cloudId =
-      typeof item.id === 'number'
+      item.id && item.id !== item._localId
         ? item.id
-        : typeof existingItem?.id === 'number'
+        : existingItem?.id && existingItem.id !== existingItem._localId
           ? existingItem.id
           : null;
     const savedItem = {
@@ -281,7 +279,7 @@ async function saveLocalItem(item, type) {
         ? {}
         : {
             id: cloudId,
-            created_at: existingItem?.created_at || item.created_at,
+            createdAt: existingItem?.createdAt || item.createdAt,
           }),
       _syncStatus: 'pending',
       _syncError: null,
@@ -315,14 +313,14 @@ export async function createSavedPayload(payload) {
   const now = new Date().toISOString();
   const localId = makeId('item');
   return saveLocalItem(
-    {
+    normalizeSavedItem({
       id: localId,
-      created_at: now,
-      updated_at: now,
+      createdAt: now,
+      updatedAt: now,
       payload,
       tags: [],
       _localId: localId,
-    },
+    }),
     'create',
   );
 }
@@ -331,20 +329,16 @@ export function createSavedItem(text) {
   return createSavedPayload({ text });
 }
 
-export async function updateSavedItem(item, { text, tags, payload }) {
+export async function updateSavedItem(item, changes) {
   await loadLocalState();
+  const { text, ...directChanges } = changes;
   return saveLocalItem(
-    {
+    normalizeSavedItem({
       ...item,
-      updated_at: new Date().toISOString(),
-      payload:
-        payload === undefined
-          ? text === undefined
-            ? item.payload
-            : { ...item.payload, text }
-          : payload,
-      tags: tags === undefined ? item.tags : tags,
-    },
+      ...directChanges,
+      updatedAt: new Date().toISOString(),
+      annotation: text === undefined ? item.annotation : text,
+    }),
     'update',
   );
 }
@@ -356,7 +350,7 @@ export async function deleteSavedItem(item) {
     queue = addQueueAction(queue, {
       id: makeId('action'),
       localId: item._localId,
-      cloudId: item._syncStatus === 'synced' ? item.id : null,
+      cloudId: item.id && item.id !== item._localId ? item.id : null,
       type: 'delete',
       createdAt: new Date().toISOString(),
     });
