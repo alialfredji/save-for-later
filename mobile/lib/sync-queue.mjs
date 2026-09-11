@@ -18,6 +18,35 @@ export function hasPendingAction(queue, localId) {
   return queue.some((action) => action.localId === localId);
 }
 
+// One bounded pass: preserve each item's order, but isolate failures to that
+// item. Read actions again before publishing because success/repair can replace
+// cloud IDs while a prior request is in flight. Newly queued work waits for the
+// next pass, and failed actions are retried by the existing retry timer.
+export async function drainPublishingQueue({
+  getQueue,
+  publish,
+  onSuccess,
+  onFailure,
+}) {
+  const actionIds = getQueue().map((action) => action.id);
+  const blockedLocalIds = new Set();
+
+  for (const actionId of actionIds) {
+    const action = getQueue().find((candidate) => candidate.id === actionId);
+    if (!action || blockedLocalIds.has(action.localId)) continue;
+
+    let cloudItem;
+    try {
+      cloudItem = await publish(action);
+    } catch (error) {
+      blockedLocalIds.add(action.localId);
+      await onFailure(action, error);
+      continue;
+    }
+    await onSuccess(action, cloudItem);
+  }
+}
+
 function captureKey(item) {
   const capture = item?.payload?.capture;
   if (!capture?.captured_at || !capture?.submitted_url) {
