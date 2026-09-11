@@ -23,6 +23,11 @@ import {
   enrichThreadsUrl,
   identifyThreadsUrl,
 } from './threads/index.mjs';
+import {
+  canHandleTwitterUrl,
+  enrichTwitterUrl,
+  identifyTwitterUrl,
+} from './twitter/index.mjs';
 
 const adapters = [
   {
@@ -56,6 +61,14 @@ const adapters = [
     canHandle: canHandleThreadsUrl,
     identify: identifyThreadsUrl,
     enrich: enrichThreadsUrl,
+  },
+  {
+    platform: 'twitter',
+    source: 'X',
+    version: 'twitter-v1',
+    canHandle: canHandleTwitterUrl,
+    identify: identifyTwitterUrl,
+    enrich: enrichTwitterUrl,
   },
 ];
 
@@ -243,7 +256,9 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
       runningPayload.capture?.submitted_url || runningPayload.submitted_url,
       options,
     );
-    const relatedItems = await enrichRelatedItems(result.relations, options);
+    const relatedItems =
+      result.relatedItems ||
+      (await enrichRelatedItems(result.relations, options));
     const completedPayload = {
       ...runningPayload,
       text: displayText(runningPayload, result),
