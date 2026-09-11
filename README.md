@@ -135,7 +135,8 @@ after a successful restore test and explicit owner approval.
 ## Troubleshooting
 
 - **Phone cannot connect:** use the Mac's LAN IP rather than `127.0.0.1`, keep
-  both devices on the same Wi-Fi, and allow the API port through the firewall.
+  both devices on the same Wi-Fi, keep `API_BIND_ADDRESS=0.0.0.0` for physical
+  phone development, restart the stack, and allow the API port through the firewall.
 - **Unauthorized:** paste the exact `API_TOKEN` from the server environment into
   the app's connection settings. Do not add it to a public environment variable.
 - **Cloud transcription unavailable:** set `GROQ_API_KEY` in `api/.env`

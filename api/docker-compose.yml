@@ -30,7 +30,7 @@ services:
       MAX_IMAGE_BYTES: ${MAX_IMAGE_BYTES:-20971520}
       MEDIA_DOWNLOAD_CONCURRENCY: ${MEDIA_DOWNLOAD_CONCURRENCY:-2}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${API_BIND_ADDRESS:-0.0.0.0}:3000:3000"
     volumes:
       - ${MEDIA_HOST_PATH:-./media}:/data/media
     tmpfs:

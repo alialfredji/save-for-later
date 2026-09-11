@@ -50,6 +50,12 @@ the Mac's LAN.
 
 ## 3. Start and verify the backend
 
+For physical-phone development, leave `API_BIND_ADDRESS=0.0.0.0` in
+`api/.env`. This publishes only the authenticated API port to the local network;
+PostgreSQL remains bound to `127.0.0.1`. Use a trusted network and stop the stack
+when testing is finished. Production deployments behind a reverse proxy should
+set `API_BIND_ADDRESS=127.0.0.1`.
+
 ```bash
 npm run db:up
 npm run db:migrate

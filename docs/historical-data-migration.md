@@ -59,4 +59,3 @@ verify authenticated file rendering.
 Use [migration-report-template.json](migration-report-template.json) as the
 reviewable report shape. Reports and database exports belong under the ignored
 `backups/` directory, not in Git.
-
