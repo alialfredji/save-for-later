@@ -71,6 +71,13 @@ post with text only - https://x.com/BarackObama/status/2086830104500474343?s=20
 
 video - https://www.tiktok.com/@butterflymoments.se/video/7672082875675675926?is_from_webapp=1&sender_device=pc
 post with images - https://www.tiktok.com/@zaylasstore/photo/7653056330592177430?is_from_webapp=1&sender_device=pc
+creator profile - https://www.tiktok.com/@butterflymoments.se
+short-form video embed - https://www.tiktok.com/embed/v2/7672082875675675926
+photo carousel embed - https://www.tiktok.com/embed/v2/7653056330592177430
+video share route - https://www.tiktok.com/share/video/7672082875675675926
+
+TikTok short links (`vm`, `vt`, and `/t/`) are covered by deterministic redirect tests;
+add a fresh copied share link here when available because their tokens expire.
 
 # Pinterest
 
