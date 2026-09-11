@@ -3,6 +3,15 @@ import {
   enrichYouTubeUrl,
   identifyYouTubeUrl,
 } from './youtube/index.mjs';
+import {
+  canHandleThreadsUrl,
+  enrichThreadsUrl,
+  identifyThreadsUrl,
+} from './threads/index.mjs';
+
+function canHandleCaptureUrl(url) {
+  return canHandleYouTubeUrl(url) || canHandleThreadsUrl(url);
+}
 
 const EXTRACTOR_VERSION = 'youtube-v1';
 
@@ -12,7 +21,7 @@ function now() {
 
 function errorDetails(error) {
   return {
-    code: error?.code || 'youtube_enrichment_failed',
+    code: error?.code || 'capture_enrichment_failed',
     message: error?.message || String(error),
   };
 }
@@ -20,11 +29,13 @@ function errorDetails(error) {
 export function prepareCapturePayload(payload) {
   const submittedUrl =
     payload?.capture?.submitted_url || payload?.submitted_url;
-  if (!submittedUrl || !canHandleYouTubeUrl(submittedUrl)) {
+  if (!submittedUrl || !canHandleCaptureUrl(submittedUrl)) {
     return payload;
   }
 
-  const identity = identifyYouTubeUrl(submittedUrl);
+  const identity = canHandleThreadsUrl(submittedUrl)
+    ? identifyThreadsUrl(submittedUrl)
+    : identifyYouTubeUrl(submittedUrl);
   return {
     ...payload,
     version: 2,
@@ -34,7 +45,7 @@ export function prepareCapturePayload(payload) {
     relations: payload.relations || [],
     transcript:
       payload.transcript ||
-      (identity.objectType === 'post'
+      (identity.platform === 'youtube' && identity.objectType === 'post'
         ? {
             state: 'not_applicable',
             reason: 'community_post_has_no_root_transcript',
@@ -45,24 +56,26 @@ export function prepareCapturePayload(payload) {
       enrichment: payload.jobs?.enrichment || {
         state: 'pending',
         attempts: 0,
-        extractor_version: EXTRACTOR_VERSION,
+        extractor_version:
+          identity.platform === 'threads' ? 'threads-v1' : EXTRACTOR_VERSION,
         updated_at: now(),
       },
     },
   };
 }
 
-export function buildManualYouTubeCapture(value) {
+export function buildManualCapture(value) {
   const submittedUrl = String(value || '').trim();
-  if (!canHandleYouTubeUrl(submittedUrl)) {
+  if (!canHandleCaptureUrl(submittedUrl)) {
     return null;
   }
   const capturedAt = now();
+  const source = canHandleThreadsUrl(submittedUrl) ? 'Threads' : 'YouTube';
   return prepareCapturePayload({
     kind: 'share_capture',
     version: 2,
-    text: `Share capture · YouTube\n${submittedUrl}`,
-    source: 'YouTube',
+    text: `Share capture · ${source}\n${submittedUrl}`,
+    source,
     captured_at: capturedAt,
     submitted_url: submittedUrl,
     capture: {
@@ -73,11 +86,15 @@ export function buildManualYouTubeCapture(value) {
   });
 }
 
+export function buildManualYouTubeCapture(value) {
+  return canHandleYouTubeUrl(value) ? buildManualCapture(value) : null;
+}
+
 export function isPendingCaptureItem(item) {
   const job = item?.payload?.jobs?.enrichment;
   return (
     item?.payload?.kind === 'share_capture' &&
-    item?.payload?.identity?.platform === 'youtube' &&
+    ['youtube', 'threads'].includes(item?.payload?.identity?.platform) &&
     (job?.state === 'pending' || job?.state === 'running')
   );
 }
@@ -89,7 +106,9 @@ function displayText(payload, result) {
     video: 'YouTube video',
   }[payload.identity.objectType];
   return [
-    type,
+    payload.identity.platform === 'threads'
+      ? `Threads ${payload.identity.objectType}`
+      : type,
     result.content?.title,
     result.content?.author ? `By ${result.content.author}` : null,
     payload.capture?.submitted_url || payload.submitted_url,
@@ -156,7 +175,11 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
   const runningItem = await updateItem(item, { payload: runningPayload });
 
   try {
-    const result = await enrichYouTubeUrl(
+    const enrich =
+      runningPayload.identity.platform === 'threads'
+        ? enrichThreadsUrl
+        : enrichYouTubeUrl;
+    const result = await enrich(
       runningPayload.capture?.submitted_url || runningPayload.submitted_url,
       options,
     );
@@ -170,6 +193,7 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
       media: result.media,
       relations: result.relations,
       related_items: relatedItems,
+      conversation: result.conversation || null,
       transcript: result.transcript,
       chapters: result.chapters || [],
       extractor: result.extractor,
@@ -204,7 +228,7 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
 }
 
 export function retryCapturePayload(payload) {
-  if (payload?.identity?.platform !== 'youtube') {
+  if (!['youtube', 'threads'].includes(payload?.identity?.platform)) {
     return payload;
   }
   return {
