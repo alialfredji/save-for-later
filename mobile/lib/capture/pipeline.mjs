@@ -3,8 +3,28 @@ import {
   enrichYouTubeUrl,
   identifyYouTubeUrl,
 } from './youtube/index.mjs';
+import {
+  canHandleLinkedInUrl,
+  enrichLinkedInUrl,
+  identifyLinkedInUrl,
+} from './linkedin/index.mjs';
 
-const EXTRACTOR_VERSION = 'youtube-v1';
+const providers = [
+  {
+    name: 'YouTube',
+    platform: 'youtube',
+    canHandle: canHandleYouTubeUrl,
+    identify: identifyYouTubeUrl,
+    enrich: enrichYouTubeUrl,
+  },
+  {
+    name: 'LinkedIn',
+    platform: 'linkedin',
+    canHandle: canHandleLinkedInUrl,
+    identify: identifyLinkedInUrl,
+    enrich: enrichLinkedInUrl,
+  },
+];
 
 function now() {
   return new Date().toISOString();
@@ -12,7 +32,7 @@ function now() {
 
 function errorDetails(error) {
   return {
-    code: error?.code || 'youtube_enrichment_failed',
+    code: error?.code || 'capture_enrichment_failed',
     message: error?.message || String(error),
   };
 }
@@ -20,11 +40,14 @@ function errorDetails(error) {
 export function prepareCapturePayload(payload) {
   const submittedUrl =
     payload?.capture?.submitted_url || payload?.submitted_url;
-  if (!submittedUrl || !canHandleYouTubeUrl(submittedUrl)) {
+  const provider = providers.find((candidate) =>
+    candidate.canHandle(submittedUrl),
+  );
+  if (!provider) {
     return payload;
   }
 
-  const identity = identifyYouTubeUrl(submittedUrl);
+  const identity = provider.identify(submittedUrl);
   return {
     ...payload,
     version: 2,
@@ -34,7 +57,7 @@ export function prepareCapturePayload(payload) {
     relations: payload.relations || [],
     transcript:
       payload.transcript ||
-      (identity.objectType === 'post'
+      (identity.platform === 'youtube' && identity.objectType === 'post'
         ? {
             state: 'not_applicable',
             reason: 'community_post_has_no_root_transcript',
@@ -45,24 +68,27 @@ export function prepareCapturePayload(payload) {
       enrichment: payload.jobs?.enrichment || {
         state: 'pending',
         attempts: 0,
-        extractor_version: EXTRACTOR_VERSION,
+        extractor_version: `${provider.platform}-v1`,
         updated_at: now(),
       },
     },
   };
 }
 
-export function buildManualYouTubeCapture(value) {
+export function buildManualCapture(value) {
   const submittedUrl = String(value || '').trim();
-  if (!canHandleYouTubeUrl(submittedUrl)) {
+  const provider = providers.find((candidate) =>
+    candidate.canHandle(submittedUrl),
+  );
+  if (!provider) {
     return null;
   }
   const capturedAt = now();
   return prepareCapturePayload({
     kind: 'share_capture',
     version: 2,
-    text: `Share capture · YouTube\n${submittedUrl}`,
-    source: 'YouTube',
+    text: `Share capture · ${provider.name}\n${submittedUrl}`,
+    source: provider.name,
     captured_at: capturedAt,
     submitted_url: submittedUrl,
     capture: {
@@ -73,21 +99,30 @@ export function buildManualYouTubeCapture(value) {
   });
 }
 
+export function buildManualYouTubeCapture(value) {
+  return canHandleYouTubeUrl(value) ? buildManualCapture(value) : null;
+}
+
 export function isPendingCaptureItem(item) {
   const job = item?.payload?.jobs?.enrichment;
   return (
     item?.payload?.kind === 'share_capture' &&
-    item?.payload?.identity?.platform === 'youtube' &&
+    providers.some(
+      (provider) => provider.platform === item?.payload?.identity?.platform,
+    ) &&
     (job?.state === 'pending' || job?.state === 'running')
   );
 }
 
 function displayText(payload, result) {
-  const type = {
-    post: 'YouTube post',
-    short: 'YouTube Short',
-    video: 'YouTube video',
-  }[payload.identity.objectType];
+  const type =
+    payload.identity.platform === 'linkedin'
+      ? `LinkedIn ${payload.identity.objectType}`
+      : {
+          post: 'YouTube post',
+          short: 'YouTube Short',
+          video: 'YouTube video',
+        }[payload.identity.objectType];
   return [
     type,
     result.content?.title,
@@ -156,7 +191,10 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
   const runningItem = await updateItem(item, { payload: runningPayload });
 
   try {
-    const result = await enrichYouTubeUrl(
+    const provider = providers.find(
+      (candidate) => candidate.platform === runningPayload.identity.platform,
+    );
+    const result = await provider.enrich(
       runningPayload.capture?.submitted_url || runningPayload.submitted_url,
       options,
     );
@@ -204,7 +242,11 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
 }
 
 export function retryCapturePayload(payload) {
-  if (payload?.identity?.platform !== 'youtube') {
+  if (
+    !providers.some(
+      (provider) => provider.platform === payload?.identity?.platform,
+    )
+  ) {
     return payload;
   }
   return {
