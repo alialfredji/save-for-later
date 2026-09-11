@@ -25,7 +25,8 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription."
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription.",
+          "enableBackgroundRecording": true
         }
       ],
       [

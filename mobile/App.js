@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 import {
   AudioModule,
   RecordingPresets,
@@ -12,21 +20,34 @@ import {
 } from 'expo-speech-recognition';
 import { useIncomingShare } from 'expo-sharing';
 import {
+  KeyboardAwareScrollView,
+  KeyboardProvider,
+  KeyboardStickyView,
+} from 'react-native-keyboard-controller';
+import {
   ActivityIndicator,
   Alert,
+  Animated,
   FlatList,
   Image,
   Keyboard,
   KeyboardAvoidingView,
+  Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 
 import {
   createSavedPayload,
@@ -46,6 +67,17 @@ import {
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
 import { transcribeAudio } from './lib/supabase';
+
+const EMPTY_SHARE_STATE = {
+  clearSharedPayloads: () => {},
+  error: null,
+  isResolving: false,
+  refreshSharePayloads: async () => {},
+  resolvedSharedPayloads: [],
+  sharedPayloads: [],
+};
+const useIncomingShareSafe =
+  Platform.OS === 'web' ? () => EMPTY_SHARE_STATE : useIncomingShare;
 
 function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
@@ -119,8 +151,109 @@ function formatNoteDate(value) {
   });
 }
 
+function selectionHaptic() {
+  Haptics.selectionAsync().catch(() => {});
+}
+
+function impactHaptic() {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+}
+
+function successHaptic() {
+  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+    () => {},
+  );
+}
+
+function notePresentation(item) {
+  const payload = item.payload || {};
+  const sourceContent = payload.content || {};
+  const fallbackText = payload.text?.trim() || '';
+  const isCapture = payload.kind === 'share_capture';
+  const firstLineBreak = fallbackText.indexOf('\n');
+  const title = isCapture
+    ? sourceContent.title?.trim() || payload.source || 'Saved link'
+    : (firstLineBreak === -1
+        ? fallbackText
+        : fallbackText.slice(0, firstLineBreak).trim()) || 'Untitled';
+  const body = isCapture
+    ? sourceContent.body?.trim() ||
+      payload.transcript?.text?.trim() ||
+      payload.capture?.submitted_url ||
+      payload.submitted_url ||
+      fallbackText
+    : firstLineBreak === -1
+      ? ''
+      : fallbackText.slice(firstLineBreak + 1).trim();
+
+  return { body, isCapture, source: payload.source, title };
+}
+
+function NativePage({ children, onBack }) {
+  const { width } = useWindowDimensions();
+  const [translateX] = useState(() => new Animated.Value(width));
+
+  useEffect(() => {
+    Animated.spring(translateX, {
+      toValue: 0,
+      damping: 25,
+      stiffness: 260,
+      mass: 0.9,
+      useNativeDriver: true,
+    }).start();
+  }, [translateX]);
+
+  const close = useCallback(() => {
+    selectionHaptic();
+    Animated.timing(translateX, {
+      toValue: width,
+      duration: 220,
+      useNativeDriver: true,
+    }).start(({ finished }) => {
+      if (finished) {
+        onBack();
+      }
+    });
+  }, [onBack, translateX, width]);
+
+  const panResponder = PanResponder.create({
+    onMoveShouldSetPanResponder: (_, gesture) =>
+      gesture.x0 < 28 && gesture.dx > 8 && Math.abs(gesture.dy) < 18,
+    onPanResponderMove: (_, gesture) => {
+      translateX.setValue(Math.max(0, gesture.dx));
+    },
+    onPanResponderRelease: (_, gesture) => {
+      if (gesture.dx > 88 || gesture.vx > 0.55) {
+        close();
+        return;
+      }
+      Animated.spring(translateX, {
+        toValue: 0,
+        damping: 24,
+        stiffness: 300,
+        useNativeDriver: true,
+      }).start();
+    },
+    onPanResponderTerminate: () => {
+      Animated.spring(translateX, {
+        toValue: 0,
+        useNativeDriver: true,
+      }).start();
+    },
+  });
+
+  return (
+    <Animated.View
+      style={[styles.nativePage, { transform: [{ translateX }] }]}
+      {...panResponder.panHandlers}
+    >
+      {children(close)}
+    </Animated.View>
+  );
+}
+
 function NotePreview({ item, onPress }) {
-  const text = item.payload?.text?.trim() || 'Untitled';
+  const { body, source, title } = notePresentation(item);
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
   const syncFailed = item._syncStatus === 'failed';
@@ -129,16 +262,27 @@ function NotePreview({ item, onPress }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Open note: ${text}`}
+      accessibilityLabel={`Open note: ${title}`}
       onPress={onPress}
       style={({ pressed }) => [
         styles.noteCard,
         pressed && styles.noteCardPressed,
       ]}
     >
-      <Text style={styles.noteText} numberOfLines={4}>
-        {text}
-      </Text>
+      <View style={styles.noteTopLine}>
+        <View style={styles.noteCopy}>
+          {source && <Text style={styles.noteSource}>{source}</Text>}
+          <Text style={styles.noteTitle} numberOfLines={2}>
+            {title}
+          </Text>
+          {body && body !== title && (
+            <Text style={styles.noteText} numberOfLines={2}>
+              {body}
+            </Text>
+          )}
+        </View>
+        <Ionicons color="#b0b0ac" name="chevron-forward" size={17} />
+      </View>
       {enrichmentState && (
         <Text style={styles.enrichmentState}>
           Context: {enrichmentState.replace('_', ' ')}
@@ -172,9 +316,11 @@ function NotePreview({ item, onPress }) {
                   : styles.syncDotPending,
             ]}
           />
-          <Text style={styles.syncText}>
-            {isSynced ? 'Synced' : syncFailed ? 'Sync failed' : 'Syncing'}
-          </Text>
+          {!isSynced && (
+            <Text style={styles.syncText}>
+              {syncFailed ? 'Sync failed' : 'Syncing'}
+            </Text>
+          )}
         </View>
       </View>
     </Pressable>
@@ -188,7 +334,7 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
       edges={['top', 'right', 'bottom', 'left']}
     >
       <View style={styles.homeHeader}>
-        <Text style={styles.title}>Saved items</Text>
+        <Text style={styles.title}>Saved</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Add new saved item"
@@ -199,7 +345,7 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
             pressed && styles.buttonPressed,
           ]}
         >
-          <Text style={styles.addButtonText}>Add new</Text>
+          <Ionicons color="#ffffff" name="add" size={24} />
         </Pressable>
       </View>
 
@@ -225,7 +371,7 @@ function HomeScreen({ items, loading, error, onAdd, onOpen, onRefresh }) {
                 {error ? 'Could not load items' : 'Nothing saved yet'}
               </Text>
               <Text style={styles.emptyBody}>
-                {error || 'Tap Add new and start writing.'}
+                {error || 'Tap + and start writing.'}
               </Text>
             </View>
           }
@@ -240,45 +386,21 @@ function CapturedContext({ payload }) {
     return null;
   }
 
-  const job = payload.jobs?.enrichment;
-  const content = payload.content;
   const media = payload.media || [];
   const transcript = payload.transcript;
+  const relations = payload.related_items?.length
+    ? payload.related_items
+    : payload.relations || [];
+
+  if (media.length === 0 && !transcript?.text && relations.length === 0) {
+    return null;
+  }
 
   return (
     <View style={styles.contextArea}>
-      <Text style={styles.contextHeading}>All captured context</Text>
-      <Text selectable style={styles.contextMeta}>
-        Enrichment: {job?.state || 'not scheduled'}
-        {job?.attempts ? ` · ${job.attempts} attempt(s)` : ''}
-        {job?.error?.message ? `\nError: ${job.error.message}` : ''}
-      </Text>
-
-      {content && (
-        <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Extracted content</Text>
-          <Text selectable style={styles.contextText}>
-            {[
-              content.title,
-              content.author ? `Author: ${content.author}` : null,
-              content.publishedAt ? `Published: ${content.publishedAt}` : null,
-              content.durationSeconds
-                ? `Duration: ${content.durationSeconds}s`
-                : null,
-              Object.keys(content.stats || {}).length
-                ? `Stats: ${JSON.stringify(content.stats)}`
-                : null,
-              content.body,
-            ]
-              .filter(Boolean)
-              .join('\n\n')}
-          </Text>
-        </View>
-      )}
-
       {media.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Media ({media.length})</Text>
+          <Text style={styles.contextLabel}>Media</Text>
           {media.map((entry, index) => (
             <View key={`${entry.remoteUrl}-${index}`} style={styles.mediaItem}>
               {(entry.kind === 'video' || entry.kind === 'gif'
@@ -298,46 +420,34 @@ function CapturedContext({ payload }) {
                   style={styles.contextImage}
                 />
               )}
-              <Text selectable style={styles.contextUrl}>
-                {entry.kind} #{index + 1}\n{entry.remoteUrl}
-              </Text>
             </View>
           ))}
         </View>
       )}
 
-      {transcript && (
+      {transcript?.text && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>
-            Transcript · {transcript.state}
-          </Text>
+          <Text style={styles.contextLabel}>Transcript</Text>
           <Text selectable style={styles.contextText}>
-            {transcript.text || transcript.reason || 'No transcript text.'}
+            {transcript.text}
           </Text>
         </View>
       )}
 
-      {(payload.relations || []).length > 0 && (
+      {relations.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Related items</Text>
-          <Text selectable style={styles.contextCode}>
-            {JSON.stringify(
-              payload.related_items?.length
-                ? payload.related_items
-                : payload.relations,
-              null,
-              2,
-            )}
-          </Text>
+          <Text style={styles.contextLabel}>Conversation</Text>
+          {relations.map((relation, index) => (
+            <Text
+              key={`${relation.type || 'relation'}-${index}`}
+              selectable
+              style={styles.relationText}
+            >
+              {relation.content?.body || relation.text || ''}
+            </Text>
+          ))}
         </View>
       )}
-
-      <View style={styles.contextSection}>
-        <Text style={styles.contextLabel}>Raw structured payload</Text>
-        <Text selectable style={styles.contextCode}>
-          {JSON.stringify(payload, null, 2)}
-        </Text>
-      </View>
     </View>
   );
 }
@@ -346,14 +456,18 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
   const [savingTag, setSavingTag] = useState(false);
+  const [editingComment, setEditingComment] = useState(false);
+  const [commentText, setCommentText] = useState(item.payload?.comment || '');
+  const [savingComment, setSavingComment] = useState(false);
   const tags = item.tags || [];
-  const text = item.payload?.text?.trim() || 'Untitled';
+  const { body, isCapture, source, title } = notePresentation(item);
 
   const saveTags = async (nextTags) => {
     setSavingTag(true);
     try {
       const updatedItem = await updateSavedItem(item, { tags: nextTags });
       onUpdate(updatedItem);
+      selectionHaptic();
       return true;
     } catch (saveError) {
       Alert.alert('Could not update tags', saveError.message);
@@ -390,6 +504,25 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
     await saveTags(tags.filter((currentTag) => currentTag !== tag));
   };
 
+  const saveComment = async () => {
+    if (savingComment) {
+      return;
+    }
+    setSavingComment(true);
+    try {
+      const updatedItem = await updateSavedItem(item, {
+        payload: { ...item.payload, comment: commentText.trim() },
+      });
+      onUpdate(updatedItem);
+      setEditingComment(false);
+      successHaptic();
+    } catch (saveError) {
+      Alert.alert('Could not save comment', saveError.message);
+    } finally {
+      setSavingComment(false);
+    }
+  };
+
   const confirmDelete = () => {
     Alert.alert('Delete note?', 'This note will be permanently deleted.', [
       { text: 'Cancel', style: 'cancel' },
@@ -399,6 +532,7 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
         onPress: async () => {
           try {
             await deleteSavedItem(item);
+            successHaptic();
             onDelete(item._localId);
           } catch (deleteError) {
             Alert.alert('Could not delete', deleteError.message);
@@ -428,18 +562,20 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
         </Pressable>
         <Text style={styles.detailTitle}>Note</Text>
         <View style={styles.detailActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Edit note"
-            hitSlop={8}
-            onPress={onEdit}
-            style={({ pressed }) => [
-              styles.detailIconButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Ionicons color="#333330" name="pencil-outline" size={21} />
-          </Pressable>
+          {!isCapture && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Edit note"
+              hitSlop={8}
+              onPress={onEdit}
+              style={({ pressed }) => [
+                styles.detailIconButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons color="#1d1d1f" name="pencil-outline" size={20} />
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Delete note"
@@ -545,10 +681,19 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
         )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.detailContent}>
-        <Text selectable style={styles.detailText}>
-          {text}
-        </Text>
+      <KeyboardAwareScrollView
+        bottomOffset={24}
+        contentContainerStyle={styles.detailContent}
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+      >
+        {source && <Text style={styles.detailSource}>{source}</Text>}
+        {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
+        {body ? (
+          <Text selectable style={styles.detailText}>
+            {body}
+          </Text>
+        ) : null}
         {item.payload?.jobs?.enrichment?.state === 'failed' && (
           <Pressable
             accessibilityRole="button"
@@ -562,6 +707,79 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
           </Pressable>
         )}
         <CapturedContext payload={item.payload} />
+        <View style={styles.commentSection}>
+          <View style={styles.commentHeader}>
+            <Text style={styles.contextLabel}>Your comment</Text>
+            {!editingComment && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  commentText ? 'Edit comment' : 'Add comment'
+                }
+                hitSlop={10}
+                onPress={() => {
+                  selectionHaptic();
+                  setEditingComment(true);
+                }}
+                style={({ pressed }) => [
+                  styles.commentAction,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons
+                  color="#555552"
+                  name={commentText ? 'pencil-outline' : 'add'}
+                  size={17}
+                />
+              </Pressable>
+            )}
+          </View>
+          {editingComment ? (
+            <View style={styles.commentEditor}>
+              <TextInput
+                autoFocus
+                multiline
+                onChangeText={setCommentText}
+                placeholder="Add a thought…"
+                placeholderTextColor="#9a9a96"
+                style={styles.commentInput}
+                value={commentText}
+              />
+              <View style={styles.commentEditorActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing comment"
+                  onPress={() => {
+                    setCommentText(item.payload?.comment || '');
+                    setEditingComment(false);
+                  }}
+                  style={({ pressed }) => [
+                    styles.commentEditorButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Ionicons color="#777773" name="close" size={20} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Save comment"
+                  disabled={savingComment}
+                  onPress={saveComment}
+                  style={({ pressed }) => [
+                    styles.commentEditorButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Ionicons color="#1d1d1f" name="checkmark" size={21} />
+                </Pressable>
+              </View>
+            </View>
+          ) : commentText ? (
+            <Text selectable style={styles.commentText}>
+              {commentText}
+            </Text>
+          ) : null}
+        </View>
         {item._syncError && (
           <Text selectable style={styles.syncErrorText}>
             Cloud sync failed: {item._syncError}
@@ -570,12 +788,15 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
         <Text style={styles.detailDate}>
           Updated {formatNoteDate(item.updated_at || item.created_at)}
         </Text>
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </SafeAreaView>
   );
 }
 
-function EditorScreen({ item, onClose, onSaved }) {
+const EditorScreen = forwardRef(function EditorScreen(
+  { item, onClose, onSaved },
+  ref,
+) {
   const initialText = item?.payload?.text || '';
   const [text, setText] = useState(initialText);
   const [selection, setSelection] = useState({
@@ -586,6 +807,8 @@ function EditorScreen({ item, onClose, onSaved }) {
   const [recordingStatus, setRecordingStatus] = useState('idle');
   const [recordingMode, setRecordingMode] = useState(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const safeAreaInsets = useSafeAreaInsets();
   const inputRef = useRef(null);
   const textRef = useRef(initialText);
   const selectionRef = useRef({
@@ -594,6 +817,7 @@ function EditorScreen({ item, onClose, onSaved }) {
   });
   const inputFocusedRef = useRef(true);
   const recordingModeRef = useRef(null);
+  const recordingStartedAtRef = useRef(null);
   const cancelingRef = useRef(false);
   const localRecognitionFailedRef = useRef(false);
   const localFinalTranscriptRef = useRef([]);
@@ -612,6 +836,7 @@ function EditorScreen({ item, onClose, onSaved }) {
 
   const resetRecording = useCallback(() => {
     recordingModeRef.current = null;
+    recordingStartedAtRef.current = null;
     cancelingRef.current = false;
     localRecognitionFailedRef.current = false;
     localFinalTranscriptRef.current = [];
@@ -702,11 +927,29 @@ function EditorScreen({ item, onClose, onSaved }) {
     }
 
     const timer = setInterval(() => {
-      setRecordingSeconds((seconds) => seconds + 1);
+      if (recordingStartedAtRef.current) {
+        setRecordingSeconds(
+          Math.floor((Date.now() - recordingStartedAtRef.current) / 1000),
+        );
+      }
     }, 1000);
 
     return () => clearInterval(timer);
   }, [recordingStatus]);
+
+  useEffect(() => {
+    const showSubscription = Keyboard.addListener('keyboardDidShow', () => {
+      setKeyboardVisible(true);
+    });
+    const hideSubscription = Keyboard.addListener('keyboardDidHide', () => {
+      setKeyboardVisible(false);
+    });
+
+    return () => {
+      showSubscription.remove();
+      hideSubscription.remove();
+    };
+  }, []);
 
   useEffect(
     () => () => {
@@ -765,6 +1008,7 @@ function EditorScreen({ item, onClose, onSaved }) {
       localRecognitionFailedRef.current = false;
       cancelingRef.current = false;
       recordingModeRef.current = 'local';
+      recordingStartedAtRef.current = Date.now();
       setRecordingMode('local');
       setRecordingSeconds(0);
 
@@ -795,12 +1039,14 @@ function EditorScreen({ item, onClose, onSaved }) {
       await setAudioModeAsync({
         playsInSilentMode: true,
         allowsRecording: true,
+        allowsBackgroundRecording: true,
       });
       await cloudRecorder.prepareToRecordAsync();
       cloudRecorder.record();
 
       cancelingRef.current = false;
       recordingModeRef.current = 'cloud';
+      recordingStartedAtRef.current = Date.now();
       setRecordingMode('cloud');
       setRecordingSeconds(0);
       setRecordingStatus('recording');
@@ -840,7 +1086,10 @@ function EditorScreen({ item, onClose, onSaved }) {
 
     try {
       await cloudRecorder.stop();
-      await setAudioModeAsync({ allowsRecording: false });
+      await setAudioModeAsync({
+        allowsRecording: false,
+        allowsBackgroundRecording: false,
+      });
       if (!cloudRecorder.uri) {
         throw new Error('The recording could not be read.');
       }
@@ -871,7 +1120,10 @@ function EditorScreen({ item, onClose, onSaved }) {
             } else {
               try {
                 await cloudRecorder.stop();
-                await setAudioModeAsync({ allowsRecording: false });
+                await setAudioModeAsync({
+                  allowsRecording: false,
+                  allowsBackgroundRecording: false,
+                });
               } catch {
                 // The recording may already have stopped.
               }
@@ -887,16 +1139,34 @@ function EditorScreen({ item, onClose, onSaved }) {
 
   const closeEditor = () => {
     if (recordingStatus === 'recording') {
-      cancelRecording(onClose);
+      cancelRecording(closeWithDirtyCheck);
       return;
     }
 
-    if (recordingStatus === 'processing' || recordingStatus === 'starting') {
+    if (
+      saving ||
+      recordingStatus === 'processing' ||
+      recordingStatus === 'starting'
+    ) {
       return;
     }
 
-    onClose();
+    closeWithDirtyCheck();
   };
+
+  function closeWithDirtyCheck() {
+    if (textRef.current === initialText) {
+      onClose();
+      return;
+    }
+
+    Alert.alert('Discard changes?', 'Your unsaved changes will be lost.', [
+      { text: 'Keep editing', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: onClose },
+    ]);
+  }
+
+  useImperativeHandle(ref, () => ({ requestClose: closeEditor }));
 
   const save = async () => {
     if (!text.trim() || saving) {
@@ -919,10 +1189,7 @@ function EditorScreen({ item, onClose, onSaved }) {
   };
 
   return (
-    <SafeAreaView
-      style={styles.screen}
-      edges={['top', 'right', 'bottom', 'left']}
-    >
+    <SafeAreaView style={styles.screen} edges={['top', 'right', 'left']}>
       <KeyboardAvoidingView
         style={styles.editor}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -930,9 +1197,14 @@ function EditorScreen({ item, onClose, onSaved }) {
         <View style={styles.editorHeader}>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={
+              text === initialText ? 'Cancel' : 'Cancel with unsaved changes'
+            }
             hitSlop={10}
             disabled={
-              recordingStatus === 'starting' || recordingStatus === 'processing'
+              saving ||
+              recordingStatus === 'starting' ||
+              recordingStatus === 'processing'
             }
             onPress={closeEditor}
             style={({ pressed }) => [
@@ -984,74 +1256,82 @@ function EditorScreen({ item, onClose, onSaved }) {
           onSelectionChange={({ nativeEvent }) =>
             updateSelection(nativeEvent.selection)
           }
-          style={styles.input}
+          style={[styles.input, styles.inputDockPadding]}
         />
-
-        {recordingStatus !== 'idle' && (
-          <View style={styles.recordingBar}>
-            <View style={styles.recordingInfo}>
-              {recordingStatus === 'recording' ? (
-                <View style={styles.recordingDot} />
-              ) : (
-                <ActivityIndicator color="#52524f" size="small" />
-              )}
-              <View>
-                <Text style={styles.recordingTitle}>
-                  {recordingStatus === 'recording'
-                    ? `Recording · ${formatDuration(recordingSeconds)}`
-                    : recordingStatus === 'starting'
-                      ? 'Starting…'
-                      : 'Transcribing…'}
-                </Text>
-                <Text style={styles.recordingMode}>
-                  {recordingMode === 'cloud' ? 'Groq Cloud' : 'On-device'}
-                </Text>
-              </View>
-            </View>
-
-            {recordingStatus === 'recording' && (
-              <View style={styles.recordingActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel recording"
-                  hitSlop={8}
-                  onPress={() => cancelRecording()}
-                  style={({ pressed }) => [
-                    styles.recordingAction,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Text style={styles.cancelRecordingText}>Cancel</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Stop recording and transcribe"
-                  hitSlop={8}
-                  onPress={stopRecording}
-                  style={({ pressed }) => [
-                    styles.stopButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <View style={styles.stopSquare} />
-                  <Text style={styles.stopButtonText}>Stop</Text>
-                </Pressable>
-              </View>
-            )}
-          </View>
-        )}
-
-        <View style={styles.keyboardToolbar}>
-          <EditorToolbar
-            recordingDisabled={recordingStatus !== 'idle'}
-            onInsertTab={insertTab}
-            onRecord={chooseRecordingMode}
-          />
-        </View>
       </KeyboardAvoidingView>
+      <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
+        <View
+          style={[
+            styles.keyboardDock,
+            !keyboardVisible && { paddingBottom: safeAreaInsets.bottom },
+          ]}
+        >
+          {recordingStatus !== 'idle' ? (
+            <View style={styles.recordingBar}>
+              <View style={styles.recordingInfo}>
+                {recordingStatus === 'recording' ? (
+                  <View style={styles.recordingDot} />
+                ) : (
+                  <ActivityIndicator color="#52524f" size="small" />
+                )}
+                <View>
+                  <Text style={styles.recordingTitle}>
+                    {recordingStatus === 'recording'
+                      ? `Recording · ${formatDuration(recordingSeconds)}`
+                      : recordingStatus === 'starting'
+                        ? 'Starting…'
+                        : 'Transcribing…'}
+                  </Text>
+                  <Text style={styles.recordingMode}>
+                    {recordingMode === 'cloud' ? 'Groq Cloud' : 'On-device'}
+                  </Text>
+                </View>
+              </View>
+
+              {recordingStatus === 'recording' && (
+                <View style={styles.recordingActions}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel recording"
+                    hitSlop={8}
+                    onPress={() => cancelRecording()}
+                    style={({ pressed }) => [
+                      styles.recordingAction,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Text style={styles.cancelRecordingText}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Stop recording and transcribe"
+                    hitSlop={8}
+                    onPress={stopRecording}
+                    style={({ pressed }) => [
+                      styles.stopButton,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <View style={styles.stopSquare} />
+                    <Text style={styles.stopButtonText}>Stop</Text>
+                  </Pressable>
+                </View>
+              )}
+            </View>
+          ) : (
+            <View style={styles.keyboardToolbar}>
+              <EditorToolbar
+                recordingDisabled={false}
+                onInsertTab={insertTab}
+                onRecord={chooseRecordingMode}
+              />
+            </View>
+          )}
+        </View>
+      </KeyboardStickyView>
     </SafeAreaView>
   );
-}
+});
 
 function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
   return (
@@ -1101,6 +1381,7 @@ function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
 }
 
 export default function App() {
+  const editorRef = useRef(null);
   const [screen, setScreen] = useState('home');
   const [items, setItems] = useState([]);
   const [selectedItemId, setSelectedItemId] = useState(null);
@@ -1115,7 +1396,7 @@ export default function App() {
     refreshSharePayloads,
     resolvedSharedPayloads,
     sharedPayloads,
-  } = useIncomingShare();
+  } = useIncomingShareSafe();
 
   const loadItems = useCallback(async () => {
     setLoading(true);
@@ -1243,6 +1524,7 @@ export default function App() {
   };
 
   const handleSaved = (savedItem) => {
+    successHaptic();
     if (selectedItemId === null) {
       setScreen('home');
       return;
@@ -1253,11 +1535,13 @@ export default function App() {
   };
 
   const openItem = (item) => {
+    impactHaptic();
     setSelectedItemId(item._localId);
     setScreen('detail');
   };
 
   const addItem = () => {
+    impactHaptic();
     setSelectedItemId(null);
     setScreen('editor');
   };
@@ -1274,74 +1558,102 @@ export default function App() {
   };
 
   const deleteItem = (id) => {
-    setItems((current) => current.filter((item) => item.id !== id));
+    setItems((current) => current.filter((item) => item._localId !== id));
     setSelectedItemId(null);
     setScreen('home');
   };
 
+  const closeItem = () => {
+    setSelectedItemId(null);
+    setScreen('home');
+  };
+
+  const closeEditor = () => {
+    setScreen(selectedItem ? 'detail' : 'home');
+  };
+
   return (
-    <SafeAreaProvider>
-      {screen === 'home' ? (
-        <HomeScreen
-          items={items}
-          loading={loading}
-          error={error}
-          onAdd={addItem}
-          onOpen={openItem}
-          onRefresh={loadItems}
-        />
-      ) : screen === 'detail' && selectedItem ? (
-        <DetailScreen
-          item={selectedItem}
-          onBack={() => setScreen('home')}
-          onDelete={deleteItem}
-          onEdit={() => setScreen('editor')}
-          onRetry={() => retryEnrichment(selectedItem)}
-          onUpdate={replaceItem}
-        />
-      ) : (
-        <EditorScreen
-          item={selectedItem}
-          onClose={() => setScreen(selectedItem ? 'detail' : 'home')}
-          onSaved={handleSaved}
-        />
-      )}
-    </SafeAreaProvider>
+    <KeyboardProvider>
+      <SafeAreaProvider>
+        {selectedItem ? (
+          <NativePage onBack={closeItem}>
+            {(close) => (
+              <DetailScreen
+                item={selectedItem}
+                onBack={close}
+                onDelete={deleteItem}
+                onEdit={() => {
+                  impactHaptic();
+                  setScreen('editor');
+                }}
+                onRetry={() => retryEnrichment(selectedItem)}
+                onUpdate={replaceItem}
+              />
+            )}
+          </NativePage>
+        ) : (
+          <HomeScreen
+            items={items}
+            loading={loading}
+            error={error}
+            onAdd={addItem}
+            onOpen={openItem}
+            onRefresh={loadItems}
+          />
+        )}
+        <Modal
+          allowSwipeDismissal={false}
+          animationType="slide"
+          onRequestClose={() => editorRef.current?.requestClose()}
+          presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
+          visible={screen === 'editor'}
+        >
+          <EditorScreen
+            ref={editorRef}
+            item={selectedItem}
+            onClose={closeEditor}
+            onSaved={handleSaved}
+          />
+        </Modal>
+      </SafeAreaProvider>
+    </KeyboardProvider>
   );
 }
 
 const styles = StyleSheet.create({
+  nativePage: {
+    flex: 1,
+    backgroundColor: '#f7f7f5',
+  },
   screen: {
     flex: 1,
-    backgroundColor: '#fafaf9',
+    backgroundColor: '#f7f7f5',
   },
   homeHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingTop: 18,
-    paddingBottom: 14,
+    paddingTop: 22,
+    paddingBottom: 12,
   },
   title: {
-    color: '#171717',
-    fontSize: 30,
+    color: '#1d1d1f',
+    fontSize: 34,
     fontWeight: '700',
-    letterSpacing: -0.7,
+    letterSpacing: -1.1,
   },
   addButton: {
-    borderRadius: 999,
-    backgroundColor: '#171717',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-  addButtonText: {
-    color: '#ffffff',
-    fontSize: 15,
-    fontWeight: '600',
+    width: 42,
+    height: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 21,
+    backgroundColor: '#1d1d1f',
   },
   buttonPressed: {
-    opacity: 0.55,
+    opacity: 0.62,
+    transform: [{ scale: 0.97 }],
   },
   centerContent: {
     flex: 1,
@@ -1349,27 +1661,48 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   list: {
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingBottom: 24,
+    paddingHorizontal: 20,
+    paddingBottom: 32,
   },
   emptyList: {
     flexGrow: 1,
   },
   noteCard: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#dededb',
-    borderRadius: 14,
-    backgroundColor: '#ffffff',
-    padding: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#d9d9d6',
+    paddingVertical: 17,
   },
   noteCardPressed: {
-    backgroundColor: '#f4f4f2',
+    opacity: 0.56,
+  },
+  noteTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  noteCopy: {
+    flex: 1,
+  },
+  noteSource: {
+    color: '#777773',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.35,
+    marginBottom: 5,
+    textTransform: 'uppercase',
+  },
+  noteTitle: {
+    color: '#1d1d1f',
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    lineHeight: 22,
   },
   noteText: {
-    color: '#262626',
-    fontSize: 16,
-    lineHeight: 23,
+    color: '#686865',
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 4,
   },
   enrichmentState: {
     color: '#656560',
@@ -1385,7 +1718,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 12,
+    marginTop: 10,
   },
   syncStatus: {
     flexDirection: 'row',
@@ -1440,8 +1773,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dededb',
     paddingHorizontal: 8,
   },
   detailTitle: {
@@ -1450,7 +1781,7 @@ const styles = StyleSheet.create({
     right: 88,
     color: '#333330',
     fontSize: 16,
-    fontWeight: '650',
+    fontWeight: '600',
     textAlign: 'center',
   },
   detailActions: {
@@ -1464,7 +1795,9 @@ const styles = StyleSheet.create({
   },
   tagArea: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#e5e5e2',
+    borderBottomColor: '#dededb',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#e7e7e4',
   },
   tagRow: {
     minHeight: 50,
@@ -1526,14 +1859,29 @@ const styles = StyleSheet.create({
   detailContent: {
     flexGrow: 1,
     paddingHorizontal: 20,
-    paddingTop: 22,
-    paddingBottom: 32,
+    paddingTop: 28,
+    paddingBottom: 44,
+  },
+  detailSource: {
+    color: '#777773',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    marginBottom: 8,
+    textTransform: 'uppercase',
+  },
+  detailHeadline: {
+    color: '#1d1d1f',
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.6,
+    lineHeight: 32,
+    marginBottom: 16,
   },
   detailText: {
-    flex: 1,
-    color: '#262626',
-    fontSize: 18,
-    lineHeight: 28,
+    color: '#2c2c2e',
+    fontSize: 17,
+    lineHeight: 27,
   },
   detailDate: {
     color: '#8a8a86',
@@ -1556,8 +1904,8 @@ const styles = StyleSheet.create({
   contextArea: {
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#d6d6d2',
-    marginTop: 24,
-    paddingTop: 20,
+    marginTop: 28,
+    paddingTop: 4,
   },
   contextHeading: {
     color: '#171717',
@@ -1571,14 +1919,14 @@ const styles = StyleSheet.create({
     marginTop: 7,
   },
   contextSection: {
-    marginTop: 22,
+    marginTop: 24,
   },
   contextLabel: {
     color: '#52524f',
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.4,
-    marginBottom: 8,
+    marginBottom: 10,
     textTransform: 'uppercase',
   },
   contextText: {
@@ -1601,8 +1949,74 @@ const styles = StyleSheet.create({
   contextImage: {
     width: '100%',
     height: 240,
-    borderRadius: 8,
+    borderRadius: 14,
     backgroundColor: '#eeeeeb',
+  },
+  relationText: {
+    borderLeftWidth: 2,
+    borderLeftColor: '#d1d1cd',
+    color: '#3a3a38',
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: 16,
+    paddingLeft: 14,
+  },
+  commentSection: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#d6d6d2',
+    marginTop: 30,
+    paddingTop: 18,
+  },
+  commentHeader: {
+    minHeight: 32,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  commentAction: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+    backgroundColor: '#e8e8e5',
+  },
+  commentText: {
+    color: '#3a3a38',
+    fontSize: 16,
+    lineHeight: 24,
+    marginTop: 5,
+  },
+  commentEditor: {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#d1d1cd',
+    borderRadius: 14,
+    backgroundColor: '#ffffff',
+    marginTop: 8,
+    overflow: 'hidden',
+  },
+  commentInput: {
+    minHeight: 104,
+    color: '#2c2c2e',
+    fontSize: 16,
+    lineHeight: 23,
+    paddingHorizontal: 14,
+    paddingTop: 13,
+  },
+  commentEditorActions: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#e5e5e2',
+    paddingHorizontal: 4,
+  },
+  commentEditorButton: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   contextUrl: {
     color: '#656560',
@@ -1624,8 +2038,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dededb',
     paddingHorizontal: 10,
   },
   headerButton: {
@@ -1650,34 +2062,45 @@ const styles = StyleSheet.create({
     color: '#262626',
     fontSize: 18,
     lineHeight: 28,
-    paddingHorizontal: 20,
-    paddingTop: 20,
+    paddingHorizontal: 22,
+    paddingTop: 24,
     paddingBottom: 30,
   },
+  inputDockPadding: {
+    paddingBottom: 88,
+  },
+  keyboardDock: {
+    backgroundColor: '#f0f0ee',
+  },
   keyboardToolbar: {
-    minHeight: 46,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: '#d6d6d2',
-    backgroundColor: '#f5f5f4',
-    paddingHorizontal: 10,
+    backgroundColor: '#f0f0ee',
+    paddingHorizontal: 8,
   },
   toolbarGroup: {
     flexDirection: 'row',
     alignItems: 'center',
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 2,
   },
   toolbarButton: {
     minHeight: 38,
     justifyContent: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
   },
   iconButton: {
     width: 42,
     minHeight: 38,
     alignItems: 'center',
     justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
   },
   tabButtonText: {
     color: '#333330',
@@ -1685,7 +2108,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   recordingBar: {
-    minHeight: 58,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1693,7 +2116,7 @@ const styles = StyleSheet.create({
     borderTopColor: '#dededb',
     backgroundColor: '#ffffff',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 5,
   },
   recordingInfo: {
     flexDirection: 'row',
@@ -1709,7 +2132,7 @@ const styles = StyleSheet.create({
   recordingTitle: {
     color: '#262626',
     fontSize: 14,
-    fontWeight: '650',
+    fontWeight: '600',
   },
   recordingMode: {
     color: '#8a8a86',
