@@ -33,6 +33,7 @@
     "test:instagram:live": "node scripts/test-instagram-links.mjs",
     "test:tiktok:live": "node scripts/test-tiktok-links.mjs",
     "test:linkedin:live": "node scripts/test-linkedin-links.mjs",
+    "test:threads:live": "node scripts/test-threads-links.mjs",
     "web": "expo start --web",
     "lint": "expo lint --max-warnings 0",
     "lint:fix": "expo lint --fix",

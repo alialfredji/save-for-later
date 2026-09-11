@@ -20,6 +20,10 @@ Text and multiple images - https://www.threads.com/share/EsGSm5HIk/
 Text and image - https://www.threads.com/share/FHnK37wq5/
 Text and video - https://www.threads.com/share/Gl0-EkEWT/
 text only - https://www.threads.com/share/H2PDkq7BZ/
+canonical carousel/author thread - https://www.threads.com/@audienceassetlab/post/DdFIUQ1Act4
+canonical video - https://www.threads.com/@jpbuilds.dev/post/DdDd_qmDChI
+profile - https://www.threads.com/@jpbuilds.dev
+author reply with linked article - https://www.threads.com/@habitblueprint09/post/DdENjiwDM1y
 
 Look into if we can include comments
 

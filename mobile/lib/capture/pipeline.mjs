@@ -18,6 +18,11 @@ import {
   enrichLinkedInUrl,
   identifyLinkedInUrl,
 } from './linkedin/index.mjs';
+import {
+  canHandleThreadsUrl,
+  enrichThreadsUrl,
+  identifyThreadsUrl,
+} from './threads/index.mjs';
 
 const adapters = [
   {
@@ -43,6 +48,14 @@ const adapters = [
     canHandle: canHandleLinkedInUrl,
     identify: identifyLinkedInUrl,
     enrich: enrichLinkedInUrl,
+  },
+  {
+    platform: 'threads',
+    source: 'Threads',
+    version: 'threads-v1',
+    canHandle: canHandleThreadsUrl,
+    identify: identifyThreadsUrl,
+    enrich: enrichThreadsUrl,
   },
 ];
 
@@ -240,6 +253,7 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
       media: result.media,
       relations: result.relations,
       related_items: relatedItems,
+      conversation: result.conversation || null,
       transcript: result.transcript,
       chapters: result.chapters || [],
       extractor: result.extractor,
