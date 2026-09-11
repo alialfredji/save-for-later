@@ -15,6 +15,16 @@ const API_HOSTS = new Set([
   'api.fxtwitter.com',
   'publish.twitter.com',
 ]);
+const REDIRECT_HOSTS = new Set([
+  't.co',
+  'x.com',
+  'www.x.com',
+  'mobile.x.com',
+  'twitter.com',
+  'www.twitter.com',
+  'mobile.twitter.com',
+  'm.twitter.com',
+]);
 
 export function identifyTwitterUrl(value) {
   try {
@@ -89,6 +99,65 @@ export function identifyTwitterUrl(value) {
 
 export const canHandleTwitterUrl = (value) =>
   Boolean(identifyTwitterUrl(value));
+
+async function resolveTwitterShortUrl(value, options) {
+  let current = safeUrl(value, REDIRECT_HOSTS);
+  if (!current) throw new Error('Unsafe X short-link URL');
+  const controller = new AbortController();
+  const timeout = Math.min(
+    Math.max(Number(options.timeoutMs) || 12000, 1),
+    12000,
+  );
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    for (let hop = 0; hop < 6; hop += 1) {
+      const known = identifyTwitterUrl(current);
+      // A validated post/profile destination can use the public API directly.
+      // Do not let a login-gated final HTML page block its public metadata.
+      if (
+        known &&
+        ['post', 'profile', 'article', 'space'].includes(known.objectType)
+      )
+        return known.canonicalUrl;
+      const response = await (options.fetch || globalThis.fetch)(current, {
+        signal: controller.signal,
+        credentials: 'omit',
+        redirect: 'manual',
+        headers: { Accept: 'text/html' },
+      });
+      if (response.url && !safeUrl(response.url, REDIRECT_HOSTS))
+        throw new Error('X short link returned an unsupported response host');
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location)
+          throw new Error('X short-link redirect is missing a Location header');
+        const next = safeUrl(new URL(location, current).href, REDIRECT_HOSTS);
+        if (!next)
+          throw new Error(
+            'X short link redirected to an unsupported destination',
+          );
+        current = next;
+        continue;
+      }
+      if (!response.ok)
+        throw new Error(
+          `X short-link request returned HTTP ${response.status}`,
+        );
+      const final = identifyTwitterUrl(response.url || current);
+      if (final && final.objectType !== 'redirect') return final.canonicalUrl;
+      throw new Error('Short link did not resolve to an X post or profile');
+    }
+    const final = identifyTwitterUrl(current);
+    if (
+      final &&
+      ['post', 'profile', 'article', 'space'].includes(final.objectType)
+    )
+      return final.canonicalUrl;
+    throw new Error('X short-link redirect limit exceeded');
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function safeUrl(value, hosts) {
   try {
@@ -504,13 +573,12 @@ export async function enrichTwitterUrl(value, options = {}) {
   let identity = identifyTwitterUrl(value);
   if (!identity) throw new Error('Unsupported X/Twitter URL');
   if (identity.objectType === 'redirect') {
-    if (!options.resolvePublicUrl)
-      throw new Error(
-        'The t.co receipt is saved; resolving it requires a safe public redirect resolver',
-      );
-    identity = identifyTwitterUrl(
-      await options.resolvePublicUrl(identity.canonicalUrl),
-    );
+    const resolved = options.resolvePublicUrl
+      ? await options.resolvePublicUrl(identity.canonicalUrl)
+      : await resolveTwitterShortUrl(identity.canonicalUrl, options);
+    identity = safeUrl(resolved, REDIRECT_HOSTS)
+      ? identifyTwitterUrl(resolved)
+      : null;
     if (!identity || identity.objectType === 'redirect')
       throw new Error('Short link did not resolve to an X post or profile');
   }

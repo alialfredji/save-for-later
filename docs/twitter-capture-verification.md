@@ -39,7 +39,7 @@ reject redirects; each has a timeout and response length limit.
 
 ## Verification
 
-- `npm test`: 22 passed, including 10 X tests and existing YouTube/sync regressions.
+- `npm test`: 27 passed, including 15 X tests and existing YouTube/sync regressions. Short-link regressions cover built-in t.co → X resolution, relative/multiple trusted hops, rejecting external/credential-bearing/custom-port destinations before requests, six-request limits, missing Location headers, timeouts, and injected resolver compatibility.
 - `npm run check`: lint and formatting passed.
 - `npx expo export --platform ios --output-dir /tmp/twitter-bundle`: Hermes export
   passed, 766 modules.
@@ -60,10 +60,20 @@ recorded without crawling an entire conversation.
 
 External links remain distinct child records with available card context and a
 `partial` state. Full external article extraction requires an injected safe
-`enrichLinkedUrl` implementation. t.co resolution similarly requires an injected
-`resolvePublicUrl` resolver. They deliberately do not use unrestricted mobile
-fetch: React Native cannot pin DNS/validate every arbitrary redirect destination.
+`enrichLinkedUrl` implementation. t.co links now use a built-in resolver that
+requests only exact allowlisted HTTPS t.co, X, and Twitter hosts, omits credentials,
+uses manual redirects, and validates each Location before the next request. It
+has a six-request limit and a maximum 12-second overall resolver timeout. Once a
+post/profile destination is identified, existing public API enrichment proceeds
+without requiring a successful final HTML page. Arbitrary external destinations
+are rejected. Injected `resolvePublicUrl` remains supported with destination
+validation. External article fetching still requires a safe transport because
+React Native cannot pin DNS for arbitrary destinations.
 This does not block full native X Articles included in post responses.
+
+Short-link follow-up verification passed all 27 tests, lint/formatting, and an iOS
+Metro/Hermes export at `/tmp/twitter-shortlink-export`. No real t.co fixture was
+supplied; redirect behavior was verified with deterministic response fixtures.
 
 On a device with Metro 8081 serving this branch, manually save all supplied X
 links and verify immediate visibility before enrichment, independent sync status,

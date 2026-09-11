@@ -56,6 +56,145 @@ const fetchPost =
       ? Response.json({})
       : Response.json({ code: 200, tweet: data });
 
+test('built-in t.co resolver enriches an X post anonymously and preserves the saved receipt', async () => {
+  const shortUrl = 'https://t.co/short';
+  const requests = [];
+  const result = await runCaptureEnrichment(
+    { payload: buildManualCapture(shortUrl) },
+    async (item, changes) => ({ ...item, ...changes }),
+    {
+      fetch: async (input, options) => {
+        requests.push(input);
+        if (new URL(input).hostname === 't.co') {
+          assert.equal(options.credentials, 'omit');
+          assert.equal(options.redirect, 'manual');
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://x.com/creator/status/123?s=20' },
+          });
+        }
+        return fetchPost()(input);
+      },
+    },
+  );
+  assert.equal(result.payload.capture.submitted_url, shortUrl);
+  assert.equal(result.payload.identity.objectId, '123');
+  assert.equal(result.payload.content.body, post.text);
+  assert.equal(
+    requests.filter((input) => new URL(input).hostname === 't.co').length,
+    1,
+  );
+});
+
+test('short-link resolver follows relative and trusted-host intermediate redirects', async () => {
+  const requests = [];
+  const redirects = new Map([
+    ['https://t.co/first', '/second'],
+    ['https://t.co/second', 'https://twitter.com/i/redirect'],
+    ['https://twitter.com/i/redirect', 'https://x.com/creator/status/123'],
+  ]);
+  const result = await enrichTwitterUrl('https://t.co/first', {
+    fetch: async (input, options) => {
+      requests.push(input);
+      if (redirects.has(input)) {
+        assert.equal(options.redirect, 'manual');
+        assert.equal(options.credentials, 'omit');
+        return new Response(null, {
+          status: 307,
+          headers: { location: redirects.get(input) },
+        });
+      }
+      return fetchPost()(input);
+    },
+  });
+  assert.equal(result.identity.objectId, '123');
+  assert.deepEqual(requests.slice(0, 3), [...redirects.keys()]);
+});
+
+test('short-link resolver rejects untrusted Location values before requesting them', async () => {
+  for (const destination of [
+    'https://example.com/article',
+    'http://127.0.0.1/private',
+    'https://x.com.evil.com/status/123',
+    'https://name:secret@x.com/creator/status/123',
+    'https://x.com:8080/creator/status/123',
+    'https://fxtwitter.com/creator/status/123',
+    'http://x.com/creator/status/123',
+  ]) {
+    const requests = [];
+    await assert.rejects(
+      enrichTwitterUrl('https://t.co/short', {
+        fetch: async (input) => {
+          requests.push(input);
+          return new Response(null, {
+            status: 302,
+            headers: { location: destination },
+          });
+        },
+      }),
+      /unsupported destination/,
+    );
+    assert.deepEqual(requests, ['https://t.co/short']);
+  }
+});
+
+test('short-link resolver caps loops and fails missing locations and stalled requests', async () => {
+  let requests = 0;
+  await assert.rejects(
+    enrichTwitterUrl('https://t.co/loop', {
+      fetch: async () => {
+        requests += 1;
+        return new Response(null, {
+          status: 302,
+          headers: { location: '/loop' },
+        });
+      },
+    }),
+    /redirect limit/,
+  );
+  assert.equal(requests, 6);
+  await assert.rejects(
+    enrichTwitterUrl('https://t.co/missing', {
+      fetch: async () => new Response(null, { status: 302 }),
+    }),
+    /missing a Location/,
+  );
+  await assert.rejects(
+    enrichTwitterUrl('https://t.co/stalled', {
+      timeoutMs: 5,
+      fetch: async (input, options) =>
+        new Promise((resolve, reject) =>
+          options.signal.addEventListener(
+            'abort',
+            () => reject(new Error('aborted')),
+            { once: true },
+          ),
+        ),
+    }),
+    /aborted/,
+  );
+});
+
+test('injected short-link resolvers remain supported but their destinations are validated', async () => {
+  const result = await enrichTwitterUrl('https://t.co/short', {
+    resolvePublicUrl: async () => 'https://twitter.com/creator/status/123',
+    fetch: fetchPost(),
+  });
+  assert.equal(result.identity.objectId, '123');
+  let requests = 0;
+  await assert.rejects(
+    enrichTwitterUrl('https://t.co/short', {
+      resolvePublicUrl: async () => 'https://example.com/article',
+      fetch: async () => {
+        requests += 1;
+        return Response.json({});
+      },
+    }),
+    /did not resolve/,
+  );
+  assert.equal(requests, 0);
+});
+
 test('normalizes X and Twitter URL forms while retaining article/profile identity', () => {
   for (const value of [
     url,
@@ -210,22 +349,24 @@ test('profile capture keeps public bio and statistics', async () => {
   assert.equal(result.content.stats.followers, 7);
   assert.equal(result.transcript.state, 'not_applicable');
 });
-test('short URL resolution requires safe resolver, then restricts returned destination', async () => {
-  await assert.rejects(
-    enrichTwitterUrl('https://t.co/abc'),
-    /safe public redirect/,
-  );
-  const result = await enrichTwitterUrl('https://t.co/abc', {
-    resolvePublicUrl: async () => url,
-    fetch: fetchPost(),
-  });
-  assert.equal(result.identity.objectId, '123');
+test('short-link resolver rejects unresolved pages and unexpected response hosts', async () => {
   await assert.rejects(
     enrichTwitterUrl('https://t.co/abc', {
-      resolvePublicUrl: async () => 'https://127.0.0.1/',
+      fetch: async () => new Response('Short-link page'),
     }),
     /did not resolve/,
   );
+  let requests = 0;
+  await assert.rejects(
+    enrichTwitterUrl('https://t.co/abc', {
+      fetch: async () => {
+        requests += 1;
+        return { url: 'https://example.com/article', ok: true, status: 200 };
+      },
+    }),
+    /unsupported response host/,
+  );
+  assert.equal(requests, 1);
 });
 test('repeated captures preserve receipt and related children through pipeline', async () => {
   for (let n = 0; n < 2; n++) {
