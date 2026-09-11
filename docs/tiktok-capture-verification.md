@@ -20,7 +20,7 @@ thumbnail, sound/link relations, subtitle tracks/text, selected raw content data
 source URLs, warnings, and extractor version. No authenticated API or credentials
 are required. Arbitrary page scripts are never executed or stored.
 
-Automated verification: 21 tests passed, including 9 TikTok tests and existing
+Automated verification: 22 tests passed, including 10 TikTok tests and existing
 YouTube/sync regressions. `npm run check` passed lint and formatting. `npx expo
 export --platform ios --output-dir /tmp/tiktok-bundle` produced a Hermes bundle.
 `npm run test:tiktok:live` tested all six TikTok links in `docs/links.md`: all
@@ -28,6 +28,11 @@ returned useful context. The supplied video returned one video; the photo post
 returned two ordered images. Profile, both embeds, and share/video also passed.
 Some photo/embed oEmbed calls return HTTP 400; public embed data succeeds and the
 warning remains inspectable.
+
+Parent review added shared `kind`/`position` media fields, thumbnail-only video
+previews, per-hop TikTok redirect validation, and recursive removal of
+credential-like debug fields. Unit tests, lint, formatting, six live links, and
+the iOS bundle were rechecked after these changes.
 
 Limitations: public captions are absent on the supplied video, reported as
 `unavailable`; no local captured-media transcription engine is configured. Media

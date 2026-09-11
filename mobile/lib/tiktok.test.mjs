@@ -82,6 +82,8 @@ test('extracts context, public media, statistics, timestamps and subtitles', asy
   assert.equal(result.content.stats.playCount, 42);
   assert.equal(result.content.publishedAt, '2023-11-14T22:13:20.000Z');
   assert.equal(result.media[0].type, 'video');
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].position, 0);
   assert.equal(result.transcript.text, 'Hello world');
   assert.equal(result.relations[0].canonicalUrl, 'https://example.com/article');
   assert.equal(result.content.raw.item.id, '123');
@@ -152,7 +154,9 @@ test('rejects unavailable pages without claiming completed enrichment', async ()
 test('resolves a shared short URL and refuses an external final URL', async () => {
   const fetch = mockFetch();
   const redirected = async (input, options) =>
-    input.includes('vm.tiktok') ? { ok: true, url } : fetch(input, options);
+    input.includes('vm.tiktok')
+      ? new Response(null, { status: 302, headers: { location: url } })
+      : fetch(input, options);
   assert.equal(
     (await enrichTikTokUrl('https://vm.tiktok.com/ABC/', { fetch: redirected }))
       .identity.objectId,
@@ -164,6 +168,19 @@ test('resolves a shared short URL and refuses an external final URL', async () =
     }),
     /redirect/,
   );
+});
+test('removes credential-like fields from nested debug source data', async () => {
+  const result = await enrichTikTokUrl(url, {
+    fetch: mockFetch({
+      ...item,
+      token: 'secret',
+      author: { ...item.author, secUid: 'tracking' },
+      extra: { session: 'private', useful: 1 },
+    }),
+  });
+  assert.equal(result.content.raw.item.token, undefined);
+  assert.equal(result.content.raw.item.author.secUid, undefined);
+  assert.deepEqual(result.content.raw.item.extra, { useful: 1 });
 });
 test('manual receipt starts pending and repeated saves enrich independently', async () => {
   for (let index = 0; index < 2; index++) {

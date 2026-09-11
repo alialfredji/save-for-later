@@ -1,5 +1,20 @@
 const VERSION = 'tiktok-v1';
 
+function publicSource(value) {
+  if (Array.isArray(value)) return value.map(publicSource);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(
+        ([key]) =>
+          !/token|cookie|session|secret|password|authorization|csrf|secuid/i.test(
+            key,
+          ),
+      )
+      .map(([key, child]) => [key, publicSource(child)]),
+  );
+}
+
 export function identifyTikTokUrl(value) {
   try {
     const url = new URL(value);
@@ -203,8 +218,7 @@ async function request(url, options, kind = 'page') {
   }
 }
 
-// React Native exposes final redirect URLs but not Location. Restrict the initial
-// request to TikTok, omit cookies, and validate the result before further requests.
+// Expo 57 exposes manual redirects. Validate each destination before following.
 async function resolveShortUrl(identity, options) {
   const controller = new AbortController();
   const timer = setTimeout(
@@ -212,14 +226,30 @@ async function resolveShortUrl(identity, options) {
     options.timeoutMs || 12000,
   );
   try {
-    const response = await (options.fetch || globalThis.fetch)(
-      identity.canonicalUrl,
-      { credentials: 'omit', signal: controller.signal, redirect: 'follow' },
-    );
-    const resolved = identifyTikTokUrl(response.url);
-    if (!response.ok || !resolved || resolved.objectType === 'redirect')
+    let current = identity.canonicalUrl;
+    for (let count = 0; count < 5; count++) {
+      const response = await (options.fetch || globalThis.fetch)(current, {
+        credentials: 'omit',
+        signal: controller.signal,
+        redirect: 'manual',
+      });
+      if (response.url && response.url !== current)
+        throw new Error('TikTok redirect was followed without validation');
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        await response.body?.cancel();
+        const resolved =
+          location && identifyTikTokUrl(new URL(location, current).href);
+        if (!resolved)
+          throw new Error('TikTok redirect destination is unsupported');
+        if (resolved.objectType !== 'redirect') return resolved;
+        current = resolved.canonicalUrl;
+        continue;
+      }
+      await response.body?.cancel();
       throw new Error('TikTok share redirect could not be resolved');
-    return resolved;
+    }
+    throw new Error('TikTok redirect limit exceeded');
   } finally {
     clearTimeout(timer);
   }
@@ -291,6 +321,8 @@ export async function enrichTikTokUrl(value, options = {}) {
     if (remoteUrl)
       media.push({
         type: 'image',
+        kind: 'image',
+        position: index,
         remoteUrl,
         index,
         width: image.imageWidth || image.width,
@@ -310,6 +342,8 @@ export async function enrichTikTokUrl(value, options = {}) {
   if (videoUrl && identity.objectType !== 'photo')
     media.push({
       type: 'video',
+      kind: 'video',
+      position: media.length,
       remoteUrl: videoUrl,
       thumbnailUrl: thumbnail,
       width: item?.video?.width,
@@ -320,6 +354,8 @@ export async function enrichTikTokUrl(value, options = {}) {
   if (thumbnail && !media.length)
     media.push({
       type: 'image',
+      kind: 'thumbnail',
+      position: media.length,
       remoteUrl: thumbnail,
       role: 'thumbnail',
       source: 'tiktok_public_metadata',
@@ -404,7 +440,7 @@ export async function enrichTikTokUrl(value, options = {}) {
           : null,
       durationSeconds: item?.video?.duration,
       stats: item?.stats || {},
-      raw: { item, oembed },
+      raw: publicSource({ item, oembed }),
     },
     media,
     transcript,
