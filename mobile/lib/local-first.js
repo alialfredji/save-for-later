@@ -11,6 +11,7 @@ import {
   addQueueAction,
   completeQueueAction,
   hasPendingAction,
+  repairPendingCloudItems,
 } from './sync-queue.mjs';
 
 const ITEMS_KEY = 'saved-items:v1';
@@ -83,7 +84,7 @@ function actionCloudId(action) {
   }
 
   const item = items.find((candidate) => candidate._localId === action.localId);
-  return item?._syncStatus === 'synced' ? item.id : null;
+  return typeof item?.id === 'number' ? item.id : null;
 }
 
 async function publishAction(action) {
@@ -121,7 +122,20 @@ export async function processPublishingQueue() {
 
       try {
         cloudItem = await publishAction(action);
-      } catch {
+      } catch (error) {
+        await serialize(async () => {
+          items = items.map((item) =>
+            item._localId === action.localId
+              ? {
+                  ...item,
+                  _syncStatus: 'failed',
+                  _syncError: error?.message || String(error),
+                }
+              : item,
+          );
+          await persist();
+          notify();
+        });
         break;
       }
 
@@ -168,6 +182,9 @@ export async function refreshSavedItems() {
 
   const cloudItems = await getCloudItems();
   await serialize(async () => {
+    const repaired = repairPendingCloudItems(items, queue, cloudItems);
+    items = repaired.items;
+    queue = repaired.queue;
     const pendingLocalIds = new Set(queue.map((action) => action.localId));
     const hiddenCloudIds = new Set(
       queue
@@ -203,6 +220,8 @@ export async function refreshSavedItems() {
     await persist();
     notify();
   });
+
+  await processPublishingQueue();
 
   return [...items];
 }
@@ -249,10 +268,27 @@ export function subscribeSavedItems(listener) {
 
 async function saveLocalItem(item, type) {
   return serialize(async () => {
-    const savedItem = { ...item, _syncStatus: 'pending' };
     const existingIndex = items.findIndex(
-      (candidate) => candidate._localId === savedItem._localId,
+      (candidate) => candidate._localId === item._localId,
     );
+    const existingItem = items[existingIndex];
+    const cloudId =
+      typeof item.id === 'number'
+        ? item.id
+        : typeof existingItem?.id === 'number'
+          ? existingItem.id
+          : null;
+    const savedItem = {
+      ...item,
+      ...(cloudId == null
+        ? {}
+        : {
+            id: cloudId,
+            created_at: existingItem?.created_at || item.created_at,
+          }),
+      _syncStatus: 'pending',
+      _syncError: null,
+    };
 
     if (existingIndex === -1) {
       items = sortItems([savedItem, ...items]);
@@ -265,8 +301,7 @@ async function saveLocalItem(item, type) {
     queue = addQueueAction(queue, {
       id: makeId('action'),
       localId: savedItem._localId,
-      cloudId:
-        type !== 'create' && item._syncStatus === 'synced' ? item.id : null,
+      cloudId: type !== 'create' ? cloudId : null,
       type,
       item: savedItem,
       createdAt: new Date().toISOString(),

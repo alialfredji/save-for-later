@@ -126,6 +126,7 @@ function NotePreview({ item, onPress }) {
   const text = item.payload?.text?.trim() || 'Untitled';
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
+  const syncFailed = item._syncStatus === 'failed';
   const enrichmentState = item.payload?.jobs?.enrichment?.state;
 
   return (
@@ -155,7 +156,11 @@ function NotePreview({ item, onPress }) {
         <Text style={styles.noteDate}>{formatNoteDate(item.created_at)}</Text>
         <View
           accessibilityLabel={
-            isSynced ? 'Synced with cloud' : 'Waiting to sync'
+            isSynced
+              ? 'Synced with cloud'
+              : syncFailed
+                ? 'Cloud sync failed'
+                : 'Waiting to sync'
           }
           accessibilityRole="text"
           style={styles.syncStatus}
@@ -163,10 +168,16 @@ function NotePreview({ item, onPress }) {
           <View
             style={[
               styles.syncDot,
-              isSynced ? styles.syncDotSynced : styles.syncDotPending,
+              isSynced
+                ? styles.syncDotSynced
+                : syncFailed
+                  ? styles.syncDotFailed
+                  : styles.syncDotPending,
             ]}
           />
-          <Text style={styles.syncText}>{isSynced ? 'Synced' : 'Pending'}</Text>
+          <Text style={styles.syncText}>
+            {isSynced ? 'Synced' : syncFailed ? 'Sync failed' : 'Syncing'}
+          </Text>
         </View>
       </View>
     </Pressable>
@@ -545,6 +556,11 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
           </Pressable>
         )}
         <CapturedContext payload={item.payload} />
+        {item._syncError && (
+          <Text selectable style={styles.syncErrorText}>
+            Cloud sync failed: {item._syncError}
+          </Text>
+        )}
         <Text style={styles.detailDate}>
           Updated {formatNoteDate(item.updated_at || item.created_at)}
         </Text>
@@ -1104,12 +1120,13 @@ export default function App() {
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const savingShareRef = useRef(false);
+  const handledShareRef = useRef(null);
   const enrichingShareRef = useRef(new Set());
   const {
     clearSharedPayloads,
     error: incomingShareError,
     isResolving,
+    refreshSharePayloads,
     resolvedSharedPayloads,
     sharedPayloads,
   } = useIncomingShare();
@@ -1159,11 +1176,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (isResolving || sharedPayloads.length === 0 || savingShareRef.current) {
+    if (sharedPayloads.length === 0) {
+      handledShareRef.current = null;
+      return;
+    }
+    if (isResolving) {
       return;
     }
 
-    savingShareRef.current = true;
+    const fingerprint = JSON.stringify(
+      sharedPayloads.map(({ mimeType, shareType, value }) => ({
+        mimeType,
+        shareType,
+        value,
+      })),
+    );
+    if (handledShareRef.current === fingerprint) {
+      return;
+    }
+    handledShareRef.current = fingerprint;
     const payload = buildShareCapture({
       sharedPayloads,
       resolvedSharedPayloads,
@@ -1171,17 +1202,26 @@ export default function App() {
     });
 
     createSavedPayload(payload)
-      .then(() => {
+      .then((savedItem) => {
+        setItems((current) =>
+          current.some((item) => item._localId === savedItem._localId)
+            ? current
+            : [savedItem, ...current],
+        );
+        setSelectedItemId(null);
+        setScreen('home');
         clearSharedPayloads();
+        refreshSharePayloads().catch(() => {});
       })
       .catch((saveError) => {
-        savingShareRef.current = false;
+        handledShareRef.current = null;
         setError(`Could not save shared payload: ${saveError.message}`);
       });
   }, [
     clearSharedPayloads,
     incomingShareError,
     isResolving,
+    refreshSharePayloads,
     resolvedSharedPayloads,
     sharedPayloads,
   ]);
@@ -1375,6 +1415,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#2f8f4e',
   },
   syncDotPending: {
+    backgroundColor: '#d97706',
+  },
+  syncDotFailed: {
     backgroundColor: '#d64545',
   },
   syncText: {
@@ -1580,6 +1623,12 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
     marginTop: 6,
+  },
+  syncErrorText: {
+    color: '#a63d36',
+    fontSize: 12,
+    lineHeight: 18,
+    marginTop: 18,
   },
   editor: {
     flex: 1,

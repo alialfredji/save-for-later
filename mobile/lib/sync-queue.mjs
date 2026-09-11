@@ -17,3 +17,68 @@ export function completeQueueAction(queue, actionId, cloudId) {
 export function hasPendingAction(queue, localId) {
   return queue.some((action) => action.localId === localId);
 }
+
+function captureKey(item) {
+  const capture = item?.payload?.capture;
+  if (!capture?.captured_at || !capture?.submitted_url) {
+    return null;
+  }
+  return `${capture.captured_at}|${capture.submitted_url}`;
+}
+
+function itemRank(item) {
+  const states = { complete: 3, partial: 2, running: 1, pending: 0 };
+  return states[item?.payload?.jobs?.enrichment?.state] ?? -1;
+}
+
+export function repairPendingCloudItems(items, queue, cloudItems) {
+  let repairedItems = [...items];
+  let repairedQueue = [...queue];
+
+  for (const cloudItem of cloudItems) {
+    const key = captureKey(cloudItem);
+    const matches = repairedItems.filter(
+      (item) =>
+        item._syncStatus !== 'synced' &&
+        ((typeof item.id === 'number' && item.id === cloudItem.id) ||
+          (key && captureKey(item) === key)),
+    );
+    if (matches.length === 0) {
+      continue;
+    }
+
+    const canonical = matches.sort((left, right) => {
+      const rankDifference = itemRank(right) - itemRank(left);
+      if (rankDifference !== 0) {
+        return rankDifference;
+      }
+      return new Date(right.updated_at || 0) - new Date(left.updated_at || 0);
+    })[0];
+    const localIds = new Set(matches.map((item) => item._localId));
+
+    repairedItems = [
+      ...repairedItems.filter((item) => !localIds.has(item._localId)),
+      {
+        ...canonical,
+        id: cloudItem.id,
+        created_at: cloudItem.created_at,
+        _syncStatus: 'pending',
+      },
+    ];
+    repairedQueue = repairedQueue
+      .filter(
+        (action) => !localIds.has(action.localId) || action.type !== 'create',
+      )
+      .map((action) =>
+        localIds.has(action.localId)
+          ? {
+              ...action,
+              localId: canonical._localId,
+              cloudId: cloudItem.id,
+            }
+          : action,
+      );
+  }
+
+  return { items: repairedItems, queue: repairedQueue };
+}
