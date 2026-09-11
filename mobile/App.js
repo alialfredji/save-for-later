@@ -1324,9 +1324,9 @@ const EditorScreen = forwardRef(function EditorScreen(
       const manualCapture = item || isComment ? null : buildManualCapture(text);
       const savedItem = item
         ? await updateSavedItem(item, { annotation: text })
-          : manualCapture
-            ? await createSavedPayload(manualCapture)
-            : await createSavedItem(text);
+        : manualCapture
+          ? await createSavedPayload(manualCapture)
+          : await createSavedItem(text);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
