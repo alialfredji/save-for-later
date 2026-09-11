@@ -284,11 +284,18 @@ function CapturedContext({ payload }) {
           <Text style={styles.contextLabel}>Media ({media.length})</Text>
           {media.map((entry, index) => (
             <View key={`${entry.remoteUrl}-${index}`} style={styles.mediaItem}>
-              {entry.remoteUrl && (
+              {(entry.kind === 'video'
+                ? entry.thumbnailUrl
+                : entry.remoteUrl) && (
                 <Image
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
                   resizeMode="contain"
-                  source={{ uri: entry.remoteUrl }}
+                  source={{
+                    uri:
+                      entry.kind === 'video'
+                        ? entry.thumbnailUrl
+                        : entry.remoteUrl,
+                  }}
                   style={styles.contextImage}
                 />
               )}
