@@ -7,7 +7,9 @@ import {
   useState,
 } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import * as Linking from 'expo-linking';
 import {
   AudioModule,
   RecordingPresets,
@@ -192,6 +194,20 @@ function notePresentation(item) {
       : fallbackText.slice(firstLineBreak + 1).trim();
 
   return { body, isCapture, source: item.platform, title };
+}
+
+function captureUrl(payload) {
+  const value =
+    payload?.resolved_url ||
+    payload?.capture?.submitted_url ||
+    payload?.submitted_url;
+
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol) ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function NativePage({ children, onBack }) {
@@ -578,15 +594,23 @@ function CapturedContext({ item }) {
   );
 }
 
-function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
+function DetailScreen({
+  item,
+  onBack,
+  onDelete,
+  onEdit,
+  onEditComment,
+  onRetry,
+  onUpdate,
+}) {
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
   const [savingTag, setSavingTag] = useState(false);
-  const [editingComment, setEditingComment] = useState(false);
-  const [commentText, setCommentText] = useState(item.annotation || '');
-  const [savingComment, setSavingComment] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const tags = item.tags || [];
   const { body, isCapture, source, title } = notePresentation(item);
+  const comment = item.annotation?.trim() || '';
+  const url = isCapture ? captureUrl(item.payload) : null;
 
   const saveTags = async (nextTags) => {
     setSavingTag(true);
@@ -630,22 +654,28 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
     await saveTags(tags.filter((currentTag) => currentTag !== tag));
   };
 
-  const saveComment = async () => {
-    if (savingComment) {
-      return;
-    }
-    setSavingComment(true);
+  const openOriginal = async () => {
     try {
-      const updatedItem = await updateSavedItem(item, {
-        annotation: commentText.trim(),
-      });
-      onUpdate(updatedItem);
-      setEditingComment(false);
+      await Linking.openURL(url);
+    } catch {
+      Alert.alert(
+        'Could not open link',
+        'This saved link could not be opened.',
+      );
+    }
+  };
+
+  const copyOriginal = async () => {
+    try {
+      await Clipboard.setStringAsync(url);
+      setLinkCopied(true);
       successHaptic();
-    } catch (saveError) {
-      Alert.alert('Could not save comment', saveError.message);
-    } finally {
-      setSavingComment(false);
+      setTimeout(() => setLinkCopied(false), 1600);
+    } catch {
+      Alert.alert(
+        'Could not copy link',
+        'This saved link could not be copied.',
+      );
     }
   };
 
@@ -813,6 +843,40 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
       >
+        {url && (
+          <View style={styles.externalActions}>
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel="Open original link"
+              onPress={openOriginal}
+              style={({ pressed }) => [
+                styles.openLinkButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons color="#ffffff" name="open-outline" size={17} />
+              <Text style={styles.openLinkButtonText}>Open original</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={linkCopied ? 'Link copied' : 'Copy link'}
+              onPress={copyOriginal}
+              style={({ pressed }) => [
+                styles.copyLinkButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons
+                color="#52524f"
+                name={linkCopied ? 'checkmark' : 'copy-outline'}
+                size={18}
+              />
+              <Text style={styles.copyLinkButtonText}>
+                {linkCopied ? 'Copied' : 'Copy'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
         {source && <Text style={styles.detailSource}>{source}</Text>}
         {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
         {body ? (
@@ -833,20 +897,15 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
           </Pressable>
         )}
         <CapturedContext item={item} />
-        <View style={styles.commentSection}>
-          <View style={styles.commentHeader}>
-            <Text style={styles.contextLabel}>Your comment</Text>
-            {!editingComment && (
+        {isCapture && (
+          <View style={styles.commentSection}>
+            <View style={styles.commentHeader}>
+              <Text style={styles.contextLabel}>Your comment</Text>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={
-                  commentText ? 'Edit comment' : 'Add comment'
-                }
+                accessibilityLabel={comment ? 'Edit comment' : 'Add comment'}
                 hitSlop={10}
-                onPress={() => {
-                  selectionHaptic();
-                  setEditingComment(true);
-                }}
+                onPress={onEditComment}
                 style={({ pressed }) => [
                   styles.commentAction,
                   pressed && styles.buttonPressed,
@@ -854,58 +913,18 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
               >
                 <Ionicons
                   color="#555552"
-                  name={commentText ? 'pencil-outline' : 'add'}
+                  name={comment ? 'pencil-outline' : 'add'}
                   size={17}
                 />
               </Pressable>
-            )}
-          </View>
-          {editingComment ? (
-            <View style={styles.commentEditor}>
-              <TextInput
-                autoFocus
-                multiline
-                onChangeText={setCommentText}
-                placeholder="Add a thought…"
-                placeholderTextColor="#9a9a96"
-                style={styles.commentInput}
-                value={commentText}
-              />
-              <View style={styles.commentEditorActions}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel editing comment"
-                  onPress={() => {
-                    setCommentText(item.annotation || '');
-                    setEditingComment(false);
-                  }}
-                  style={({ pressed }) => [
-                    styles.commentEditorButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons color="#777773" name="close" size={20} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Save comment"
-                  disabled={savingComment}
-                  onPress={saveComment}
-                  style={({ pressed }) => [
-                    styles.commentEditorButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons color="#1d1d1f" name="checkmark" size={21} />
-                </Pressable>
-              </View>
             </View>
-          ) : commentText ? (
-            <Text selectable style={styles.commentText}>
-              {commentText}
-            </Text>
-          ) : null}
-        </View>
+            {comment ? (
+              <Text selectable style={styles.commentText}>
+                {comment}
+              </Text>
+            ) : null}
+          </View>
+        )}
         {item._syncError && (
           <Text selectable style={styles.syncErrorText}>
             Cloud sync failed: {item._syncError}
@@ -920,9 +939,10 @@ function DetailScreen({ item, onBack, onDelete, onEdit, onRetry, onUpdate }) {
 }
 
 const EditorScreen = forwardRef(function EditorScreen(
-  { item, onClose, onSaved },
+  { item, mode = 'note', onClose, onSaved },
   ref,
 ) {
+  const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
   const [selection, setSelection] = useState({
@@ -1295,18 +1315,18 @@ const EditorScreen = forwardRef(function EditorScreen(
   useImperativeHandle(ref, () => ({ requestClose: closeEditor }));
 
   const save = async () => {
-    if (!text.trim() || saving) {
+    if ((!text.trim() && !initialText) || saving) {
       return;
     }
 
     setSaving(true);
     try {
-      const manualCapture = item ? null : buildManualCapture(text);
+      const manualCapture = item || isComment ? null : buildManualCapture(text);
       const savedItem = item
         ? await updateSavedItem(item, { annotation: text })
-        : manualCapture
-          ? await createSavedPayload(manualCapture)
-          : await createSavedItem(text);
+          : manualCapture
+            ? await createSavedPayload(manualCapture)
+            : await createSavedItem(text);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
@@ -1342,7 +1362,11 @@ const EditorScreen = forwardRef(function EditorScreen(
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            disabled={!text.trim() || saving || recordingStatus !== 'idle'}
+            disabled={
+              (!text.trim() && !initialText) ||
+              saving ||
+              recordingStatus !== 'idle'
+            }
             hitSlop={10}
             onPress={save}
             style={({ pressed }) => [
@@ -1353,7 +1377,9 @@ const EditorScreen = forwardRef(function EditorScreen(
             <Text
               style={[
                 styles.saveText,
-                (!text.trim() || saving || recordingStatus !== 'idle') &&
+                ((!text.trim() && !initialText) ||
+                  saving ||
+                  recordingStatus !== 'idle') &&
                   styles.disabledText,
               ]}
             >
@@ -1368,7 +1394,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           multiline
           scrollEnabled
           textAlignVertical="top"
-          placeholder="Start writing…"
+          placeholder={isComment ? 'Add a thought…' : 'Start writing…'}
           placeholderTextColor="#a3a3a3"
           value={text}
           onChangeText={updateText}
@@ -1728,6 +1754,10 @@ export default function App() {
                   impactHaptic();
                   setScreen('editor');
                 }}
+                onEditComment={() => {
+                  impactHaptic();
+                  setScreen('editor');
+                }}
                 onRetry={() => retryEnrichment(selectedItem)}
                 onUpdate={replaceItem}
               />
@@ -1753,7 +1783,17 @@ export default function App() {
         >
           <EditorScreen
             ref={editorRef}
+            key={`${selectedItem?._localId || 'new'}:${
+              selectedItem?.payload?.kind === 'share_capture'
+                ? 'comment'
+                : 'note'
+            }`}
             item={selectedItem}
+            mode={
+              selectedItem?.payload?.kind === 'share_capture'
+                ? 'comment'
+                : 'note'
+            }
             onClose={closeEditor}
             onSaved={handleSaved}
           />
@@ -2037,6 +2077,42 @@ const styles = StyleSheet.create({
     paddingTop: 28,
     paddingBottom: 44,
   },
+  externalActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 24,
+  },
+  openLinkButton: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderRadius: 10,
+    backgroundColor: '#1d1d1f',
+    paddingHorizontal: 13,
+  },
+  openLinkButtonText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  copyLinkButton: {
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    borderRadius: 10,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 12,
+  },
+  copyLinkButtonText: {
+    color: '#52524f',
+    fontSize: 14,
+    fontWeight: '600',
+  },
   detailSource: {
     color: '#777773',
     fontSize: 12,
@@ -2161,37 +2237,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 24,
     marginTop: 5,
-  },
-  commentEditor: {
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#d1d1cd',
-    borderRadius: 14,
-    backgroundColor: '#ffffff',
-    marginTop: 8,
-    overflow: 'hidden',
-  },
-  commentInput: {
-    minHeight: 104,
-    color: '#2c2c2e',
-    fontSize: 16,
-    lineHeight: 23,
-    paddingHorizontal: 14,
-    paddingTop: 13,
-  },
-  commentEditorActions: {
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e5e5e2',
-    paddingHorizontal: 4,
-  },
-  commentEditorButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   contextUrl: {
     color: '#656560',
