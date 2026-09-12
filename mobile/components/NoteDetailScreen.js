@@ -6,8 +6,10 @@ import * as Linking from 'expo-linking';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
   Image,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
@@ -17,12 +19,21 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
 
-import { authenticatedFileSource, webStoredImageUrl } from '../lib/api';
+import {
+  authenticatedFileSource,
+  fileUrl,
+  getApiConfig,
+  webStoredImageUrl,
+} from '../lib/api';
 import { deleteSavedItem, updateSavedItem } from '../lib/local-first';
 import { copyNoteImage, saveNoteImages } from '../lib/note-image-actions';
-import { noteDetailModel } from '../lib/note-detail-model.mjs';
+import { noteDetailModel, videoPosterSize } from '../lib/note-detail-model.mjs';
+import { noteDetailMarkdown } from '../lib/note-detail-markdown.mjs';
 
 const COLORS = {
   background: '#f7f7f5',
@@ -206,9 +217,41 @@ export default function NoteDetailScreen({
   onUpdate,
 }) {
   const model = noteDetailModel(item);
-  const [tab, setTab] = useState('Read');
-  const activeTab = model.tabs.includes(tab) ? tab : 'Read';
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const [tab, setTab] = useState(model.tabs[0]);
+  const activeTab = model.tabs.includes(tab) ? tab : model.tabs[0];
   const [viewer, setViewer] = useState(null);
+  const [viewerDrag] = useState(() => new Animated.Value(0));
+  const closeViewer = () => {
+    viewerDrag.setValue(0);
+    setViewer(null);
+  };
+  const [viewerPan] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        gesture.dy > 10 && gesture.dy > Math.abs(gesture.dx) * 1.25,
+      onPanResponderMove: (_, gesture) =>
+        viewerDrag.setValue(Math.max(0, gesture.dy)),
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy > 100 || (gesture.dy > 35 && gesture.vy > 1)) {
+          viewerDrag.setValue(0);
+          setViewer(null);
+          softHaptic();
+        } else {
+          Animated.spring(viewerDrag, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () =>
+        Animated.spring(viewerDrag, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start(),
+    }),
+  );
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null);
   const [feedback, setFeedback] = useState('');
@@ -350,14 +393,32 @@ export default function NoteDetailScreen({
     Alert.alert('Saved item', undefined, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete saved item',
+        text: 'Copy as Markdown',
+        onPress: async () => {
+          try {
+            await getApiConfig();
+            await copyText(
+              noteDetailMarkdown(item, { resolveMediaUrl: fileUrl }),
+              'Markdown copied',
+            );
+          } catch {
+            showError('Could not copy', 'Please try again.');
+          }
+        },
+      },
+      {
+        text: model.isPersonal ? 'Delete note' : 'Delete saved item',
         style: 'destructive',
         onPress: confirmDelete,
       },
     ]);
   };
 
-  const headerEdit = model.isPersonal || activeTab === 'My notes';
+  const posterSize = videoPosterSize(
+    item,
+    Math.min(screenWidth - 40, 720),
+    screenHeight,
+  );
   const transcript =
     model.transcript?.text ||
     (item.payload?.media || [])
@@ -394,31 +455,15 @@ export default function NoteDetailScreen({
         <Text numberOfLines={1} style={styles.headerTitle}>
           {model.isPersonal ? 'Note' : model.sourceName}
         </Text>
-        {headerEdit ? (
-          <Pressable
-            accessibilityLabel="Edit my notes"
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={onEdit}
-            style={[styles.headerSide, styles.headerRight]}
-          >
-            <Text style={styles.editAction}>Edit</Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            accessibilityLabel="More options"
-            accessibilityRole="button"
-            hitSlop={8}
-            onPress={openMenu}
-            style={[styles.headerSide, styles.headerRight]}
-          >
-            <Ionicons
-              color={COLORS.text}
-              name="ellipsis-horizontal"
-              size={24}
-            />
-          </Pressable>
-        )}
+        <Pressable
+          accessibilityLabel="More options"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={openMenu}
+          style={[styles.headerSide, styles.headerRight]}
+        >
+          <Ionicons color={COLORS.text} name="ellipsis-horizontal" size={24} />
+        </Pressable>
       </View>
 
       <View style={styles.tabLine}>
@@ -458,16 +503,6 @@ export default function NoteDetailScreen({
       >
         {activeTab === 'Read' ? (
           <View>
-            {model.title ? (
-              <Text selectable style={styles.title}>
-                {model.title}
-              </Text>
-            ) : null}
-            {model.description ? (
-              <Text selectable style={styles.description}>
-                {model.description}
-              </Text>
-            ) : null}
             {model.metrics.length ? (
               <View style={styles.engagement}>
                 {model.metrics.map((metric) => (
@@ -490,16 +525,21 @@ export default function NoteDetailScreen({
                 ))}
               </View>
             ) : null}
+            {model.title ? (
+              <Text selectable style={styles.title}>
+                {model.title}
+              </Text>
+            ) : null}
+            {model.description ? (
+              <Text selectable style={styles.description}>
+                {model.description}
+              </Text>
+            ) : null}
             {model.body ? (
-              <Text
-                selectable
-                style={model.isPersonal ? styles.noteBody : styles.body}
-              >
+              <Text selectable style={styles.body}>
                 {model.body}
               </Text>
-            ) : !model.title &&
-              !model.description &&
-              !model.ownImages.length ? (
+            ) : !model.title && !model.description ? (
               <EmptyState
                 icon="document-text-outline"
                 title="Nothing to read yet"
@@ -510,14 +550,6 @@ export default function NoteDetailScreen({
                 }
               />
             ) : null}
-            {model.isPersonal && model.ownImages.length ? (
-              <View style={styles.personalImages}>
-                <ImageGrid
-                  entries={model.ownImages}
-                  onPress={(index) => setViewer({ kind: 'own', index })}
-                />
-              </View>
-            ) : null}
             {item.processStatus === 'processing' ? (
               <View style={styles.processing}>
                 <ActivityIndicator color={COLORS.muted} size="small" />
@@ -527,7 +559,7 @@ export default function NoteDetailScreen({
           </View>
         ) : null}
 
-        {activeTab === 'My notes' ? (
+        {activeTab === 'Notes' ? (
           <View>
             {model.ownText ? (
               <Text selectable style={styles.noteBody}>
@@ -560,13 +592,76 @@ export default function NoteDetailScreen({
                 />
               </View>
             ) : null}
-            {!model.ownText && !model.ownImages.length ? (
+            {!model.ownText &&
+            !model.ownImages.length &&
+            !(item.tags || []).length ? (
               <EmptyState
                 icon="document-text-outline"
                 title="No notes yet"
-                detail="Tap Edit to add text or images."
+                detail="Add text or images from the button below."
               />
             ) : null}
+            {(item.tags || []).length || addingTag ? (
+              <View style={styles.tagsArea}>
+                <Text style={styles.infoLabel}>Tags</Text>
+                <View style={styles.tags}>
+                  {(item.tags || []).map((tagName) => (
+                    <Pressable
+                      key={tagName}
+                      accessibilityLabel={`Remove ${tagName} tag`}
+                      accessibilityRole="button"
+                      disabled={savingTag}
+                      onPress={() =>
+                        saveTags(
+                          (item.tags || []).filter(
+                            (value) => value !== tagName,
+                          ),
+                        )
+                      }
+                      style={styles.tag}
+                    >
+                      <Text style={styles.tagText}>#{tagName}</Text>
+                      <Ionicons color={COLORS.muted} name="close" size={13} />
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+            {addingTag ? (
+              <View style={styles.tagEditor}>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoFocus
+                  maxLength={32}
+                  onChangeText={setTagText}
+                  onSubmitEditing={addTag}
+                  placeholder="Tag name"
+                  placeholderTextColor="#8a8a86"
+                  returnKeyType="done"
+                  style={styles.tagInput}
+                  value={tagText}
+                />
+                <Pressable
+                  accessibilityLabel="Save tag"
+                  accessibilityRole="button"
+                  disabled={!tagText.trim() || savingTag}
+                  onPress={addTag}
+                  style={styles.tagSave}
+                >
+                  <Text style={styles.tagSaveText}>Add</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setAddingTag(true)}
+                style={styles.addTag}
+              >
+                <Ionicons color={COLORS.secondary} name="add" size={17} />
+                <Text style={styles.addTagText}>Add tag</Text>
+              </Pressable>
+            )}
           </View>
         ) : null}
 
@@ -616,10 +711,16 @@ export default function NoteDetailScreen({
                   <MediaImage
                     entry={poster}
                     hideUnavailable
-                    style={styles.videoImage}
+                    style={[styles.videoImage, posterSize]}
                   />
                 ) : (
-                  <View style={[styles.videoImage, styles.videoPlaceholder]} />
+                  <View
+                    style={[
+                      styles.videoImage,
+                      styles.videoPlaceholder,
+                      posterSize,
+                    ]}
+                  />
                 )}
                 <View pointerEvents="none" style={styles.videoOverlay}>
                   <View style={styles.playPill}>
@@ -835,73 +936,6 @@ export default function NoteDetailScreen({
                 value={item.payload.author.followers.toLocaleString()}
               />
             ) : null}
-            {item.payload?.engagement?.capturedAt ? (
-              <InfoRow
-                label="Engagement checked"
-                value={formatDate(item.payload.engagement.capturedAt)}
-              />
-            ) : null}
-            {(item.tags || []).length || addingTag ? (
-              <View style={styles.tagsArea}>
-                <Text style={styles.infoLabel}>Tags</Text>
-                <View style={styles.tags}>
-                  {(item.tags || []).map((tagName) => (
-                    <Pressable
-                      key={tagName}
-                      accessibilityLabel={`Remove ${tagName} tag`}
-                      accessibilityRole="button"
-                      disabled={savingTag}
-                      onPress={() =>
-                        saveTags(
-                          (item.tags || []).filter(
-                            (value) => value !== tagName,
-                          ),
-                        )
-                      }
-                      style={styles.tag}
-                    >
-                      <Text style={styles.tagText}>#{tagName}</Text>
-                      <Ionicons color={COLORS.muted} name="close" size={13} />
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-            {addingTag ? (
-              <View style={styles.tagEditor}>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                  maxLength={32}
-                  onChangeText={setTagText}
-                  onSubmitEditing={addTag}
-                  placeholder="Tag name"
-                  placeholderTextColor="#8a8a86"
-                  returnKeyType="done"
-                  style={styles.tagInput}
-                  value={tagText}
-                />
-                <Pressable
-                  accessibilityLabel="Save tag"
-                  accessibilityRole="button"
-                  disabled={!tagText.trim() || savingTag}
-                  onPress={addTag}
-                  style={styles.tagSave}
-                >
-                  <Text style={styles.tagSaveText}>Add</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAddingTag(true)}
-                style={styles.addTag}
-              >
-                <Ionicons color={COLORS.secondary} name="add" size={17} />
-                <Text style={styles.addTagText}>Add tag</Text>
-              </Pressable>
-            )}
             {item.payload?.processing?.issues?.map((issue, index) => (
               <Text key={`${issue.code}-${index}`} style={styles.issue}>
                 {issue.message}
@@ -921,47 +955,72 @@ export default function NoteDetailScreen({
                 Cloud sync failed: {item._syncError}
               </Text>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={confirmDelete}
-              style={styles.deleteAction}
-            >
-              <Text style={styles.deleteActionText}>
-                Delete {model.isPersonal ? 'note' : 'saved item'}
-              </Text>
-            </Pressable>
           </View>
         ) : null}
       </ScrollView>
 
-      {model.sourceUrl ? (
-        <View style={styles.dock}>
-          <Pressable
-            accessibilityLabel="Open original"
-            accessibilityRole="link"
-            onPress={() => openUrl(model.sourceUrl)}
-            style={({ pressed }) => [
-              styles.openButton,
-              pressed && styles.pressed,
-            ]}
+      <View style={styles.dock}>
+        {model.sourceUrl ? (
+          <>
+            <Pressable
+              accessibilityLabel="Open original"
+              accessibilityRole="link"
+              onPress={() => openUrl(model.sourceUrl)}
+              style={({ pressed }) => [
+                styles.openButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons color="#ffffff" name="open-outline" size={17} />
+              <Text style={styles.openText}>Open original</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Copy link"
+              accessibilityRole="button"
+              onPress={() => copyText(model.sourceUrl, 'Link copied')}
+              style={({ pressed }) => [
+                styles.copyButton,
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons color={COLORS.text} name="copy-outline" size={19} />
+            </Pressable>
+          </>
+        ) : null}
+        <Pressable
+          accessibilityLabel={model.isPersonal ? 'Edit note' : 'Add to notes'}
+          accessibilityRole="button"
+          onPress={() => {
+            softHaptic();
+            setTab('Notes');
+            onEdit();
+          }}
+          style={({ pressed }) => [
+            model.isPersonal || !model.sourceUrl
+              ? styles.openButton
+              : styles.copyButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons
+            color={
+              model.isPersonal || !model.sourceUrl ? '#ffffff' : COLORS.text
+            }
+            name={model.isPersonal ? 'create-outline' : 'add-circle-outline'}
+            size={19}
+          />
+          <Text
+            style={
+              model.isPersonal || !model.sourceUrl
+                ? styles.openText
+                : styles.copyText
+            }
           >
-            <Ionicons color="#ffffff" name="open-outline" size={17} />
-            <Text style={styles.openText}>Open original</Text>
-          </Pressable>
-          <Pressable
-            accessibilityLabel="Copy link"
-            accessibilityRole="button"
-            onPress={() => copyText(model.sourceUrl, 'Link copied')}
-            style={({ pressed }) => [
-              styles.copyButton,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons color={COLORS.text} name="copy-outline" size={17} />
-            <Text style={styles.copyText}>Copy link</Text>
-          </Pressable>
-        </View>
-      ) : null}
+            {model.isPersonal ? 'Edit note' : 'Add note'}
+          </Text>
+        </Pressable>
+      </View>
 
       {feedback ? (
         <View style={styles.feedback}>
@@ -979,19 +1038,26 @@ export default function NoteDetailScreen({
 
       <Modal
         animationType="fade"
-        onRequestClose={() => setViewer(null)}
+        onRequestClose={closeViewer}
         statusBarTranslucent
         visible={Boolean(viewer)}
       >
-        <SafeAreaView
-          style={styles.viewer}
-          edges={['top', 'right', 'bottom', 'left']}
+        <View
+          style={[
+            styles.viewer,
+            {
+              paddingTop: Math.max(insets.top, 16),
+              paddingBottom: Math.max(insets.bottom, 12),
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
         >
           <View style={styles.viewerHeader}>
             <Pressable
               accessibilityLabel="Close image"
               accessibilityRole="button"
-              onPress={() => setViewer(null)}
+              onPress={closeViewer}
               style={styles.viewerIcon}
             >
               <Ionicons color="#ffffff" name="close" size={25} />
@@ -1001,7 +1067,13 @@ export default function NoteDetailScreen({
             </Text>
             <View style={styles.viewerIcon} />
           </View>
-          <View style={styles.viewerStage}>
+          <Animated.View
+            {...viewerPan.panHandlers}
+            style={[
+              styles.viewerStage,
+              { transform: [{ translateY: viewerDrag }] },
+            ]}
+          >
             {viewer?.index > 0 ? (
               <Pressable
                 accessibilityLabel="Previous image"
@@ -1040,7 +1112,7 @@ export default function NoteDetailScreen({
                 <Ionicons color="#ffffff" name="chevron-forward" size={27} />
               </Pressable>
             ) : null}
-          </View>
+          </Animated.View>
           <View style={styles.viewerActions}>
             <Pressable
               accessibilityRole="button"
@@ -1074,7 +1146,7 @@ export default function NoteDetailScreen({
               </Text>
             </View>
           ) : null}
-        </SafeAreaView>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -1105,7 +1177,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     textAlign: 'center',
   },
-  editAction: { color: COLORS.text, fontSize: 16, fontWeight: '600' },
   tabLine: {
     borderBottomColor: COLORS.line,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -1216,8 +1287,8 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   textActionLabel: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
-  videoThumb: { marginBottom: 28 },
-  videoImage: { width: '100%', height: 210, borderRadius: 14 },
+  videoThumb: { marginBottom: 28, alignItems: 'center' },
+  videoImage: { borderRadius: 14 },
   videoPlaceholder: { backgroundColor: '#ecece9' },
   videoOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -1327,8 +1398,6 @@ const styles = StyleSheet.create({
   },
   addTagText: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
   issue: { color: COLORS.error, fontSize: 12, lineHeight: 18, marginTop: 18 },
-  deleteAction: { alignSelf: 'flex-start', marginTop: 38 },
-  deleteActionText: { color: COLORS.error, fontSize: 13, fontWeight: '600' },
   dock: {
     minHeight: 70,
     flexDirection: 'row',
@@ -1362,6 +1431,7 @@ const styles = StyleSheet.create({
     borderColor: '#d1d1ce',
     backgroundColor: COLORS.paper,
   },
+  iconButton: { width: 45, paddingHorizontal: 0 },
   copyText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
   pressed: { opacity: 0.68 },
   feedback: {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { noteDetailModel } from './note-detail-model.mjs';
+import { noteDetailModel, videoPosterSize } from './note-detail-model.mjs';
 
 test('social tabs expose content, media, comments, article, and metadata separately', () => {
   const model = noteDetailModel({
@@ -23,11 +23,11 @@ test('social tabs expose content, media, comments, article, and metadata separat
   });
   assert.deepEqual(model.tabs, [
     'Read',
-    'My notes',
     'Images',
     'Video',
     'Comments',
     'Article',
+    'Notes',
     'Info',
   ]);
   assert.equal(model.body, 'Post body');
@@ -36,13 +36,13 @@ test('social tabs expose content, media, comments, article, and metadata separat
   assert.equal(model.images.length, 1);
 });
 
-test('personal note keeps its own text and images on Read', () => {
+test('personal note keeps its own text and images on Notes', () => {
   const model = noteDetailModel({
     itemType: 'note',
     annotation: 'First line\nMore text',
     payload: { media: [{ type: 'image', storagePath: 'mine/1.jpg' }] },
   });
-  assert.deepEqual(model.tabs, ['Read', 'Images', 'Info']);
+  assert.deepEqual(model.tabs, ['Notes', 'Info']);
   assert.equal(model.title, '');
   assert.equal(model.body, 'First line\nMore text');
   assert.equal(model.ownImages.length, 1);
@@ -54,9 +54,26 @@ test('link without optional context only shows available tabs', () => {
     sourceUrl: 'javascript:alert(1)',
     payload: { content: { title: 'A saved page', description: 'Summary' } },
   });
-  assert.deepEqual(model.tabs, ['Read', 'My notes', 'Info']);
+  assert.deepEqual(model.tabs, ['Read', 'Notes', 'Info']);
   assert.equal(model.sourceUrl, null);
   assert.equal(model.body, 'Summary');
+});
+
+test('video poster respects measured media dimensions and platform fallback', () => {
+  assert.deepEqual(
+    videoPosterSize({ platform: 'youtube', payload: { media: [] } }, 360, 800),
+    { width: 360, height: 202.5 },
+  );
+  const portrait = videoPosterSize(
+    {
+      platform: 'tiktok',
+      payload: { media: [{ type: 'video', width: 720, height: 1280 }] },
+    },
+    360,
+    800,
+  );
+  assert.ok(Math.abs(portrait.height - 440) < 0.01);
+  assert.ok(Math.abs(portrait.width - 247.5) < 0.01);
 });
 
 test('YouTube thumbnail transcript still gets a Video tab', () => {

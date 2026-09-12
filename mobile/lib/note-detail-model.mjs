@@ -126,12 +126,12 @@ export function noteDetailModel(item) {
       ? [{ key, label, icon, value }]
       : [];
   });
-  const tabs = ['Read'];
-  if (!isPersonal) tabs.push('My notes');
-  if (images.length) tabs.push('Images');
-  if (hasVideo) tabs.push('Video');
-  if (comments.length) tabs.push('Comments');
-  if (articles.length) tabs.push('Article');
+  const tabs = isPersonal ? [] : ['Read'];
+  if (!isPersonal && images.length) tabs.push('Images');
+  if (!isPersonal && hasVideo) tabs.push('Video');
+  if (!isPersonal && comments.length) tabs.push('Comments');
+  if (!isPersonal && articles.length) tabs.push('Article');
+  tabs.push('Notes');
   tabs.push('Info');
 
   return {
@@ -154,4 +154,22 @@ export function noteDetailModel(item) {
     title,
     transcript: payload.transcript,
   };
+}
+
+export function videoPosterSize(item, availableWidth, screenHeight) {
+  const video = (item.payload?.media || []).find(
+    (entry) => entry.type === 'video',
+  );
+  const measuredRatio =
+    Number(video?.width) > 0 && Number(video?.height) > 0
+      ? Number(video.width) / Number(video.height)
+      : null;
+  const portraitPlatforms = ['instagram', 'tiktok', 'threads'];
+  const ratio =
+    measuredRatio ||
+    (portraitPlatforms.includes(item.platform) ? 9 / 16 : 16 / 9);
+  const width = Math.max(1, availableWidth);
+  const maxHeight = Math.min(screenHeight * 0.55, 500);
+  const height = Math.min(width / ratio, maxHeight);
+  return { width: Math.min(width, height * ratio), height };
 }
