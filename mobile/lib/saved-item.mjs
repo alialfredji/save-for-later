@@ -369,6 +369,7 @@ export function normalizeSavedItem(input) {
     annotation,
     payload: canonicalPayload,
     tags: Array.isArray(input.tags) ? input.tags : [],
+    listId: String(input.listId || (input.archived ? '4' : '1')),
     createdAt: input.createdAt || input.created_at,
     updatedAt: input.updatedAt || input.updated_at,
   };
@@ -422,6 +423,7 @@ export function writableSavedItem(item) {
     annotation: normalized.annotation,
     payload: normalized.payload,
     tags: normalized.tags,
+    listId: normalized.listId,
     ...(normalized._rawExtraction
       ? { rawExtraction: normalized._rawExtraction }
       : {}),

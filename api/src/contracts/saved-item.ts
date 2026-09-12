@@ -164,12 +164,14 @@ const savedItemObjectSchema = z.object({
   annotation: z.string().max(100_000),
   payload: payloadSchema,
   tags: z.array(z.string().min(1).max(100)).max(100),
+  listId: z.string().regex(/^\d+$/),
 }).strict();
 
 const createSavedItemObjectSchema = savedItemObjectSchema.extend({
   processStatus: savedItemObjectSchema.shape.processStatus.default('pending'),
   annotation: savedItemObjectSchema.shape.annotation.default(''),
   tags: savedItemObjectSchema.shape.tags.default([]),
+  listId: savedItemObjectSchema.shape.listId.default('1'),
 });
 
 export const createSavedItemSchema = createSavedItemObjectSchema.superRefine((item, context) => {
@@ -203,7 +205,7 @@ export function mapSavedItem(row: any): SavedItem {
   return {
     id: String(row.id), itemType: row.item_type, platform: row.platform, sourceUrl: row.source_url,
     canonicalUrl: row.canonical_url, platformItemId: row.platform_item_id, processStatus: row.process_status,
-    annotation: row.annotation, payload: row.payload, tags: row.tags,
+    annotation: row.annotation, payload: row.payload, tags: row.tags, listId: String(row.list_id),
     archived: Boolean(row.archived_at), archivedAt: row.archived_at ? new Date(row.archived_at).toISOString() : null,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),

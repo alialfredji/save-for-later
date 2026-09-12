@@ -8,11 +8,13 @@ import { rawExtractionSchema, type RawExtraction } from '../contracts/raw-extrac
 import { enqueueMediaJobs } from '../media/worker.js';
 
 export const idSchema = z.string().regex(/^\d+$/);
-const columns = ['item_type', 'platform', 'source_url', 'canonical_url', 'platform_item_id', 'process_status', 'annotation', 'payload', 'tags'] as const;
+const columns = ['item_type', 'platform', 'source_url', 'canonical_url', 'platform_item_id', 'process_status', 'annotation', 'payload', 'tags', 'list_id'] as const;
 const date = z.iso.datetime({ offset: true });
 export const searchSchema = z.object({
   query: z.string().max(500).optional(), id: idSchema.optional(), tag: z.string().max(100).optional(),
   tags: z.array(z.string().max(100)).max(20).optional(), platform: z.string().max(128).optional(),
+  tagIds: z.preprocess(value => typeof value === 'string' ? value.split(',').filter(Boolean) : value, z.array(idSchema).max(20)).optional(),
+  listId: idSchema.optional(), includeArchived: z.boolean().default(false),
   itemType: z.enum(['note', 'link', 'social']).optional(),
   processStatus: z.enum(['pending', 'processing', 'complete', 'partial', 'failed']).optional(),
   archived: z.boolean().default(false), sourceUrl: z.url().max(4096).optional(),
@@ -23,7 +25,7 @@ export type Search = z.input<typeof searchSchema>;
 
 function valuesOf(item: z.infer<typeof createSavedItemSchema>) {
   return [item.itemType, item.platform ?? null, item.sourceUrl ?? null, item.canonicalUrl ?? null,
-    item.platformItemId ?? null, item.processStatus, item.annotation, JSON.stringify(item.payload), item.tags];
+    item.platformItemId ?? null, item.processStatus, item.annotation, JSON.stringify(item.payload), item.tags, item.listId];
 }
 
 async function insertRaw(client: PoolClient, id: string, raw: RawExtraction | undefined, platform: string | null | undefined) {
@@ -47,10 +49,12 @@ export function savedItems(db: Database) {
       if (args.query) add("(annotation ILIKE '%' || ? || '%' OR payload #>> '{content,text}' ILIKE '%' || $" + (values.length + 1) + " || '%')", args.query);
       if (args.tag) add('? = ANY(tags)', args.tag);
       if (args.tags?.length) add('tags @> ?::text[]', args.tags);
+      if (args.tagIds?.length) add('EXISTS (SELECT 1 FROM saved_item_tags sit WHERE sit.saved_item_id = saved_items.id AND sit.tag_id = ANY(?::bigint[]))', args.tagIds);
+      if (args.listId) add('list_id = ?::bigint', args.listId);
       if (args.platform) add('platform = ?', args.platform);
       if (args.itemType) add('item_type = ?', args.itemType);
       if (args.processStatus) add('process_status = ?', args.processStatus);
-      where.push(args.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
+      if (!args.listId && !args.includeArchived) where.push(args.archived ? 'archived_at IS NOT NULL' : 'archived_at IS NULL');
       if (args.sourceUrl) add('source_url = ?', args.sourceUrl);
       if (args.from) add('created_at >= ?::timestamptz', args.from);
       if (args.to) add('created_at <= ?::timestamptz', args.to);
@@ -63,7 +67,7 @@ export function savedItems(db: Database) {
         where.push(`(created_at, id) < ($${values.length - 1}::timestamptz, $${values.length}::bigint)`);
       }
       values.push(args.limit + 1);
-      const result = await db.query(`SELECT * FROM saved_items WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
+      const result = await db.query(`SELECT * FROM saved_items WHERE ${where.join(' AND ') || 'TRUE'} ORDER BY created_at DESC, id DESC LIMIT $${values.length}`, values);
       const rows = result.rows.slice(0, args.limit);
       const last = rows.at(-1);
       return { items: rows.map(mapSavedItem), nextCursor: result.rows.length > args.limit && last
@@ -138,8 +142,8 @@ export function savedItems(db: Database) {
         const payload = patch.payload ? parsePayload({ ...current.payload, ...patch.payload }) : current.payload;
         const merged = createSavedItemSchema.parse({ itemType: current.itemType, platform: current.platform,
           sourceUrl: current.sourceUrl, canonicalUrl: current.canonicalUrl, platformItemId: current.platformItemId,
-          processStatus: current.processStatus, annotation: current.annotation, tags: current.tags, ...patch, payload });
-        const updated = await client.query(`UPDATE saved_items SET ${columns.map((c, i) => `${c} = $${i + 1}`).join(', ')}, updated_at = now() WHERE id = $10 RETURNING *`, [...valuesOf(merged), id]);
+          processStatus: current.processStatus, annotation: current.annotation, tags: current.tags, listId: current.listId, ...patch, payload });
+        const updated = await client.query(`UPDATE saved_items SET ${columns.map((c, i) => `${c} = $${i + 1}`).join(', ')}, updated_at = now() WHERE id = $${columns.length + 1} RETURNING *`, [...valuesOf(merged), id]);
         await insertRaw(client, id, raw, merged.platform);
         await enqueueMediaJobs(client, id, merged.payload);
         await client.query('COMMIT');
@@ -147,7 +151,7 @@ export function savedItems(db: Database) {
       } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
     },
     async archive(id: string, archived: boolean) {
-      const result = await db.query('UPDATE saved_items SET archived_at = CASE WHEN $2::boolean THEN COALESCE(archived_at, now()) ELSE NULL END, updated_at = now() WHERE id = $1 RETURNING *', [idSchema.parse(id), archived]);
+      const result = await db.query('UPDATE saved_items SET list_id = $2, updated_at = now() WHERE id = $1 RETURNING *', [idSchema.parse(id), archived ? 4 : 1]);
       if (!result.rows[0]) throw new ApiError(404, 'NOT_FOUND', 'Saved item not found');
       return mapSavedItem(result.rows[0]);
     },

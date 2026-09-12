@@ -19,10 +19,19 @@ let db: Database; let app: FastifyInstance; let transcriptionApp: FastifyInstanc
 before(async () => {
   if (!url) return;
   db = createDatabase(url);
-  await db.query('DROP TABLE IF EXISTS raw_extractions, media_download_jobs, idempotency_keys, saved_items, schema_migrations CASCADE');
+  await db.query('DROP FUNCTION IF EXISTS sync_saved_item_tags(), sync_saved_item_archive() CASCADE');
+  await db.query('DROP TABLE IF EXISTS raw_extractions, media_download_jobs, idempotency_keys, saved_item_tags, saved_items, tags, lists, schema_migrations CASCADE');
   await db.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
   await db.query(await readFile(new URL('../migrations/002_raw_extractions.sql', import.meta.url), 'utf8'));
   await db.query(await readFile(new URL('../migrations/010_mcp_archive.sql', import.meta.url), 'utf8'));
+  const legacy = await db.query(`INSERT INTO saved_items (item_type, process_status, annotation, payload, tags, archived_at)
+    VALUES ('note', 'complete', 'Legacy note', '{"schemaVersion":1}'::jsonb, ARRAY['Legacy'], now()) RETURNING id`);
+  await db.query(await readFile(new URL('../migrations/011_lists_and_tags.sql', import.meta.url), 'utf8'));
+  const backfill = await db.query(`SELECT s.list_id, t.name FROM saved_items s
+    JOIN saved_item_tags sit ON sit.saved_item_id = s.id JOIN tags t ON t.id = sit.tag_id WHERE s.id = $1`, [legacy.rows[0]!.id]);
+  assert.equal(String(backfill.rows[0]?.list_id), '4');
+  assert.equal(backfill.rows[0]?.name, 'Legacy');
+  await db.query('DELETE FROM saved_items WHERE id = $1', [legacy.rows[0]!.id]);
   mediaRoot = await mkdtemp(join(tmpdir(), 'saved-media-'));
   app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
   transcriptionApp = await buildApp({
@@ -46,6 +55,66 @@ test('health is public and reveals no configuration', async () => {
 integration('requires authentication and uses stable errors', async () => {
   const response = await app.inject({ method: 'GET', url: '/v1/saved-items' });
   assert.equal(response.statusCode, 401); assert.deepEqual(response.json(), { error: { code: 'UNAUTHORIZED', message: 'A valid bearer token is required' } });
+});
+
+integration('creates lists, moves items, finds tags, and filters with OR semantics', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  const createdList = await app.inject({ method: 'POST', url: '/v1/lists', headers, payload: { name: 'Projects' } });
+  assert.equal(createdList.statusCode, 201, createdList.body);
+  const listId = createdList.json().list.id;
+  const create = async (suffix: string, tags: string[], itemListId = '1') => {
+    const result = await app.inject({ method: 'POST', url: '/v1/saved-items',
+      headers: { ...headers, 'idempotency-key': `collections-${suffix}` },
+      payload: { itemType: 'note', annotation: suffix, tags, listId: itemListId, payload: { schemaVersion: 1 } } });
+    assert.equal(result.statusCode, 201, result.body);
+    return result.json().item.id as string;
+  };
+  const first = await create('first', ['Alpha'], listId);
+  const second = await create('second', ['Beta']);
+  try {
+    const list = await app.inject({ method: 'GET', url: `/v1/saved-items?listId=${listId}`, headers });
+    assert.deepEqual(list.json().items.map((item: { id: string }) => item.id), [first]);
+    const tags = await app.inject({ method: 'GET', url: '/v1/tags?query=al', headers });
+    assert.equal(tags.json().tags[0].name, 'Alpha');
+    assert.equal(tags.json().tags[0].itemCount, 1);
+    const ids = (await db.query('SELECT id FROM tags WHERE name = ANY($1::text[]) ORDER BY id', [['Alpha', 'Beta']])).rows.map((row) => row.id);
+    const filtered = await app.inject({ method: 'GET', url: `/v1/saved-items?tagIds=${ids.join(',')}`, headers });
+    assert.deepEqual(new Set(filtered.json().items.map((item: { id: string }) => item.id)), new Set([first, second]));
+    const moved = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${second}`, headers, payload: { listId } });
+    assert.equal(moved.statusCode, 200, moved.body);
+    assert.equal(moved.json().item.listId, listId);
+    const firstPage = await app.inject({ method: 'GET', url: '/v1/saved-items?includeArchived=true&limit=1', headers });
+    assert.ok(firstPage.json().nextCursor);
+    const secondPage = await app.inject({ method: 'GET', url: `/v1/saved-items?includeArchived=true&limit=1&cursor=${encodeURIComponent(firstPage.json().nextCursor)}`, headers });
+    assert.notEqual(firstPage.json().items[0].id, secondPage.json().items[0].id);
+    const archived = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${first}`, headers, payload: { listId: '4' } });
+    assert.equal(archived.json().item.archived, true);
+    const archiveList = await app.inject({ method: 'GET', url: '/v1/saved-items?listId=4', headers });
+    assert.deepEqual(archiveList.json().items.map((item: { id: string }) => item.id), [first]);
+    const deleted = await app.inject({ method: 'DELETE', url: `/v1/lists/${listId}`, headers });
+    assert.equal(deleted.statusCode, 204, deleted.body);
+    const rehomed = await app.inject({ method: 'GET', url: `/v1/saved-items/${second}`, headers });
+    assert.equal(rehomed.json().item.listId, '1');
+    const protectedList = await app.inject({ method: 'DELETE', url: '/v1/lists/1', headers });
+    assert.equal(protectedList.statusCode, 409);
+  } finally {
+    await db.query('DELETE FROM saved_items WHERE id = ANY($1::bigint[])', [[first, second]]);
+  }
+});
+
+integration('keeps old-style writes compatible with list and tag relations', async () => {
+  const inserted = await db.query(`INSERT INTO saved_items (item_type, process_status, annotation, payload, tags)
+    VALUES ('note', 'complete', 'Old client', '{"schemaVersion":1}'::jsonb, ARRAY['Old tag']) RETURNING id, list_id`);
+  const itemId = inserted.rows[0]!.id;
+  try {
+    assert.equal(String(inserted.rows[0]!.list_id), '1');
+    const archived = await db.query('UPDATE saved_items SET archived_at = now() WHERE id = $1 RETURNING list_id', [itemId]);
+    assert.equal(String(archived.rows[0]!.list_id), '4');
+    await db.query("UPDATE saved_items SET tags = ARRAY['New tag'] WHERE id = $1", [itemId]);
+    const tags = await db.query(`SELECT t.name FROM saved_item_tags sit JOIN tags t ON t.id = sit.tag_id
+      WHERE sit.saved_item_id = $1`, [itemId]);
+    assert.deepEqual(tags.rows.map((row) => row.name), ['New tag']);
+  } finally { await db.query('DELETE FROM saved_items WHERE id = $1', [itemId]); }
 });
 
 integration('classifies social and generic links for background capture', async () => {

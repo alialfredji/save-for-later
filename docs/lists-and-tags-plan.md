@@ -1,4 +1,4 @@
-# Lists and tags: proposed shape
+# Lists and tags: implemented shape
 
 The home screen opens **Inbox**. Each saved item belongs to exactly one list, and may have any number of tags. List, tag, and platform filters combine with **AND**; selecting multiple tags uses **OR**. “All items” is an explicit list-filter choice, not the default.
 
@@ -14,9 +14,9 @@ saved_item_tags       saved_item_id -> saved_items.id, tag_id -> tags.id,
 
 Seed four protected lists: **Inbox**, **Reading**, **Saved**, **Archived**. A single `list_id` on `saved_items` is enough; a `list_items` join table would permit multiple lists per item, which is not wanted. The database defaults new items to Inbox, including captures made outside the app. Use a foreign key and prevent deleting a list while items still point to it.
 
-Tag names are trimmed, case-insensitively unique, and shown with their original display casing. Creating a tag means attaching it to an item in the same transaction; there is no separate empty-tag creation flow. Tag counts come from the join table when listing suggestions, rather than a stored counter. When the final link disappears, remove the unused tag in that transaction, so it stops appearing in suggestions. Duplicate names in the current `tags text[]` are merged during backfill.
+Tag names are trimmed, case-insensitively unique, and shown with their original display casing. Creating a tag means attaching it to an item in the same transaction; there is no separate empty-tag creation flow. Tag counts come from the join table rather than a stored counter. Unused tag rows remain in the database but are excluded from suggestions. Duplicate names in the current `tags text[]` are merged during backfill.
 
-**Archived** is a list, not a second status. Migrate existing rows with `archived_at` to Archived and other rows to Inbox. The existing archive endpoint can temporarily move an item to Archived or back to Inbox; API responses can derive `archived` from the list during the transition. Then remove `archived_at` and the old `tags text[]` after clients and sync are updated. Moving an archived item to another list unarchives it by definition.
+**Archived** is a list, not a second status. Existing rows with `archived_at` migrate to Archived and other rows to Inbox. Database triggers keep `archived_at` and the existing `tags text[]` in sync with the new relations so the running main-branch API remains compatible. The old fields can be removed after all clients migrate. Moving an archived item to another list unarchives it by definition.
 
 Deleting a custom list moves its items to Inbox in one transaction, then deletes the list. The four system lists cannot be renamed or deleted. An item can never have “no list”; removing a list assignment means moving it to Inbox.
 
@@ -30,9 +30,9 @@ Deleting a custom list moves its items to Inbox in one transaction, then deletes
 | `GET /v1/tags?query=...` | Existing used tags and note counts for autocomplete |
 | `GET /v1/platforms` | Distinct platforms present in saved items for the filter |
 | `GET /v1/saved-items?listId=...&tagIds=1,2&platform=...&limit=25&cursor=...` | Paginated items; tag IDs match with OR |
-| `POST /v1/saved-items` / `PATCH /v1/saved-items/:id` | Accept `listId` and tag names/IDs; resolve new names atomically |
+| `POST /v1/saved-items` / `PATCH /v1/saved-items/:id` | Accept `listId` and the existing tag-name array; database trigger maintains tag links |
 
-The first Inbox page uses the API's existing cursor pagination. Fetch the next page at the end of the scroll. Keep local-first writes working: the mobile cache and publishing queue must carry `listId` and tag edits, and Inbox must be available while offline. The current no-query endpoint loads every item, so the new home view should call the filtered endpoint explicitly. The existing multi-tag query is AND and search excludes archived items by default; change both for the proposed OR behavior and for **All items** to include Archived.
+The mobile sync fetches all items in API cursor pages of 100, including Archived, then filters the local cache instantly on home. This preserves offline access and avoids changing the existing local-first queue. `listId` travels through cached items and queued writes. The API also supports server-side `listId`, `tagIds` (OR), and `platform` filters for later use. Server-side page-at-scroll pagination is a future optimization if the collection grows substantially.
 
 ## Home screen and create flow
 
@@ -44,13 +44,10 @@ Show up to two tag labels and `+N` for the rest, all on one row. Long tag labels
 
 Keep the current create editor's Cancel/Save header, tag strip, text area, and Tab/image/microphone keyboard toolbar. Add the selected list as a small **Inbox ▾** chip at the start of the tag strip; tapping it opens the same list chooser as the main filter. This keeps the keyboard toolbar available for editing actions. The initial choice is Inbox, and a new list can be created from that chooser before saving.
 
-The separate note-detail redesign owns the item screen. This branch should supply `listId`, tag autocomplete, and a list-picker component/contract for later integration into its **My notes** area (or the plain-note view). The mock's simple item screen is only a way to test list moves and tag changes; it is not a proposed redesign of that screen. “Archive” is a move to Archived, and moving out of Archived makes the item active again.
+The separate note-detail redesign owns the item screen. This branch supplies `listId`, tag autocomplete, and a list-picker component for later integration into its **My notes** area (or the plain-note view). Item movement is available from each home card's overflow button without changing the detail screen. “Archive” is a move to Archived, and moving out of Archived makes the item active again.
 
-## Delivery order
+## Verification
 
-1. Add the three tables/relations in the active API's next `api/migrations` SQL file and backfill existing rows. Keep current response fields during migration; the older `supabase/migrations` schema is historical import context.
-2. Add list/tag APIs and search filters, including the current archive behavior as a compatibility path.
-3. Update the mobile cache, sync queue, create editor, and home filters. Keep the item-screen change as a small integration patch after the note-detail branch is ready.
-4. Verify older cached items, concurrent tag creation, list deletion, archive moves, and cursor paging.
+API integration tests cover list creation/deletion, default membership, moves, tag counts, OR filtering, protected lists, and backfilling an archived tagged item. Mobile tests cover legacy cache defaults and `listId` publishing. Web and iOS should be exercised against the branch API and existing Docker PostgreSQL instance.
 
 The prototype in [collections.html](./mockups/collections.html) is only a browser-local interaction mock; it does not touch the database or API.

@@ -84,12 +84,26 @@ import {
   fetchSubstackViaLocalQa,
   fetchPublicCapture,
   getApiConfig,
+  getPlatforms,
+  getTags,
   saveApiConfig,
   transcribeAudio,
   retryProcessing,
   uploadImage,
   webStoredImageUrl,
 } from './lib/api';
+import {
+  BUILTIN_LISTS,
+  loadLists,
+  createList as createCollectionList,
+  deleteList as deleteCollectionList,
+} from './lib/collections';
+import {
+  ListPicker,
+  TagPicker,
+  PlatformPicker,
+  platformLabel,
+} from './collections-ui';
 
 const EMPTY_SHARE_STATE = {
   clearSharedPayloads: () => {},
@@ -408,131 +422,192 @@ function NativePage({ children, onBack }) {
   );
 }
 
-function NotePreview({ item, onPress }) {
-  const { body, source, title } = notePresentation(item);
-  const byline = captureByline(item);
-  const cover =
-    item.platform === 'substack'
-      ? item.payload?.media?.find(
-          (entry) => entry.type === 'image' || entry.thumbnailSourceUrl,
-        )
-      : item.itemType === 'link'
-        ? item.payload?.media?.find(
-            (entry) => entry.type === 'image' && entry.storagePath,
-          )
-        : null;
-  const coverUrl =
-    cover?.type === 'image' ? cover.sourceUrl : cover?.thumbnailSourceUrl;
-  const coverPath =
-    cover?.type === 'image' ? cover.storagePath : cover?.thumbnailStoragePath;
+function NotePreview({ item, listName, showList, onPress, onMore }) {
+  const { body, title } = notePresentation(item);
+  const excerpt = body.startsWith(title)
+    ? body.slice(title.length).trim()
+    : body;
   const tags = item.tags || [];
-  const isSynced = item._syncStatus === 'synced';
-  const syncFailed = item._syncStatus === 'failed';
-  const enrichmentState = item.processStatus;
+  const marks = {
+    substack: 'S',
+    reddit: 'r',
+    threads: '@',
+    linkedin: 'in',
+    instagram: '◎',
+    youtube: '▶',
+    tiktok: '♪',
+    twitter: 'X',
+    x: 'X',
+  };
+  const isNote = item.itemType === 'note';
+  const isLink = item.itemType === 'link';
+  const sourceName = isNote
+    ? 'Personal note'
+    : isLink
+      ? 'Web link'
+      : platformLabel(item.platform);
+  let sourceDetail =
+    item.payload?.author?.name || item.payload?.author?.handle || '';
+  if (isLink) {
+    try {
+      sourceDetail =
+        item.payload?.content?.siteName ||
+        new URL(item.sourceUrl).hostname.replace(/^www\./, '');
+    } catch {
+      sourceDetail = item.payload?.content?.siteName || '';
+    }
+  }
+  const tagSummary =
+    tags
+      .slice(0, 2)
+      .map((tag) => `#${tag}`)
+      .join('  ') + (tags.length > 2 ? `  +${tags.length - 2}` : '');
 
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Open note: ${title}`}
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.noteCard,
-        pressed && styles.noteCardPressed,
-      ]}
-    >
-      <View style={styles.noteTopLine}>
-        <View style={styles.noteCopy}>
-          {Boolean(source) && <Text style={styles.noteSource}>{source}</Text>}
-          <Text style={styles.noteTitle} numberOfLines={2}>
-            {title}
-          </Text>
-          {Boolean(body) && body !== title && (
-            <Text style={styles.noteText} numberOfLines={2}>
-              {body}
+    <View style={styles.noteCard}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${title}`}
+        onPress={onPress}
+        style={({ pressed }) => pressed && styles.noteCardPressed}
+      >
+        <View style={styles.previewSourceLine}>
+          <View style={styles.previewMark}>
+            <Text style={styles.previewMarkText}>
+              {isNote ? '✎' : isLink ? '↗' : marks[item.platform] || '↗'}
             </Text>
-          )}
-          {byline ? (
-            <Text style={styles.noteByline} numberOfLines={1}>
-              {byline}
+          </View>
+          <Text style={styles.previewSource} numberOfLines={1}>
+            {sourceName}
+            {sourceDetail ? ` · ${sourceDetail}` : ''}
+          </Text>
+        </View>
+        <Text style={styles.noteTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        {excerpt ? (
+          <Text style={styles.noteText} numberOfLines={2}>
+            {excerpt}
+          </Text>
+        ) : null}
+        <View style={styles.previewFooter}>
+          <Text style={styles.previewPlace} numberOfLines={1}>
+            {formatNoteDate(item.createdAt)}
+            {showList ? ` · ${listName}` : ''}
+          </Text>
+          {tagSummary ? (
+            <Text style={styles.previewTags} numberOfLines={1}>
+              {tagSummary}
             </Text>
           ) : null}
+          {item._syncStatus === 'failed' ? (
+            <Text style={styles.previewWarning}>Sync failed</Text>
+          ) : null}
         </View>
-        {coverUrl || coverPath ? (
-          <MediaImage
-            accessibilityLabel={cover?.altText || 'Saved media preview'}
-            resizeMode="cover"
-            sourceUrl={coverUrl}
-            storagePath={coverPath}
-            uri={
-              item.platform === 'substack' && Platform.OS === 'web'
-                ? coverUrl
-                : null
-            }
-            style={styles.linkPreview}
-          />
-        ) : null}
-        <Ionicons color="#b0b0ac" name="chevron-forward" size={17} />
-      </View>
-      {enrichmentState && (
-        <Text style={styles.enrichmentState}>
-          Context: {enrichmentState.replace('_', ' ')}
-        </Text>
-      )}
-      {tags.length > 0 && (
-        <Text ellipsizeMode="tail" numberOfLines={1} style={styles.noteTags}>
-          {tags.map((tag) => `#${tag}`).join('  ')}
-        </Text>
-      )}
-      <View style={styles.noteMeta}>
-        <Text style={styles.noteDate}>{formatNoteDate(item.createdAt)}</Text>
-        <View
-          accessibilityLabel={
-            isSynced
-              ? 'Synced with cloud'
-              : syncFailed
-                ? 'Cloud sync failed'
-                : 'Waiting to sync'
-          }
-          accessibilityRole="text"
-          style={styles.syncStatus}
-        >
-          <View
-            style={[
-              styles.syncDot,
-              isSynced
-                ? styles.syncDotSynced
-                : syncFailed
-                  ? styles.syncDotFailed
-                  : styles.syncDotPending,
-            ]}
-          />
-          {!isSynced && (
-            <Text style={styles.syncText}>
-              {syncFailed ? 'Sync failed' : 'Syncing'}
-            </Text>
-          )}
-        </View>
-      </View>
-    </Pressable>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Organize ${title}`}
+        hitSlop={8}
+        onPress={() => onMore(item)}
+        style={[styles.previewMore, styles.previewMoreOverlay]}
+      >
+        <Ionicons name="ellipsis-horizontal" size={19} color="#777773" />
+      </Pressable>
+    </View>
   );
 }
 
 function HomeScreen({
   items,
+  lists,
+  tagOptions,
+  platformOptions,
   loading,
   error,
   onAdd,
   onOpen,
   onRefresh,
   onSettings,
+  onCreateList,
+  onDeleteList,
+  onMoveItem,
 }) {
+  const [listId, setListId] = useState('1');
+  const [selectedTags, setSelectedTags] = useState([]);
+  const [platform, setPlatform] = useState('all');
+  const [picker, setPicker] = useState(null);
+  const [movingItem, setMovingItem] = useState(null);
+  const listName = lists.find((list) => list.id === listId)?.name || 'Inbox';
+  const visibleItems = items.filter(
+    (item) =>
+      (listId === 'all' || String(item.listId || '1') === listId) &&
+      (platform === 'all' || item.platform === platform) &&
+      (selectedTags.length === 0 ||
+        selectedTags.some((tag) =>
+          (item.tags || []).some(
+            (value) => value.toLowerCase() === tag.toLowerCase(),
+          ),
+        )),
+  );
+  const toggleTag = (tag) =>
+    setSelectedTags((current) =>
+      current.includes(tag)
+        ? current.filter((value) => value !== tag)
+        : [...current, tag],
+    );
+
   return (
     <SafeAreaView
       style={styles.screen}
       edges={['top', 'right', 'bottom', 'left']}
     >
       <View style={styles.homeHeader}>
-        <Text style={styles.title}>Saved</Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.homeFilters}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`List filter: ${listId === 'all' ? 'All items' : listName}`}
+            onPress={() => setPicker('list')}
+            style={[styles.filterChip, styles.listFilterChip]}
+          >
+            <Text style={styles.filterText} numberOfLines={1}>
+              {listId === 'all' ? 'All items' : listName}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color="#777773" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Filter by tags"
+            onPress={() => setPicker('tags')}
+            style={[
+              styles.filterChip,
+              selectedTags.length > 0 && styles.filterChipActive,
+            ]}
+          >
+            <Text style={styles.filterText}>
+              {selectedTags.length ? `Tags · ${selectedTags.length}` : 'Tags'}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color="#777773" />
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Filter by platform"
+            onPress={() => setPicker('platform')}
+            style={[
+              styles.filterChip,
+              platform !== 'all' && styles.filterChipActive,
+            ]}
+          >
+            <Text style={styles.filterText}>
+              {platform === 'all' ? 'Platform' : platformLabel(platform)}
+            </Text>
+            <Ionicons name="chevron-down" size={13} color="#777773" />
+          </Pressable>
+        </ScrollView>
         <View style={styles.detailActions}>
           <Pressable
             accessibilityRole="button"
@@ -567,28 +642,100 @@ function HomeScreen({
         </View>
       ) : (
         <FlatList
-          data={items}
+          data={visibleItems}
           keyExtractor={(item) => item._localId}
           renderItem={({ item }) => (
-            <NotePreview item={item} onPress={() => onOpen(item)} />
+            <NotePreview
+              item={item}
+              onPress={() => onOpen(item)}
+              listName={
+                lists.find((list) => list.id === String(item.listId || '1'))
+                  ?.name || 'Inbox'
+              }
+              showList={listId === 'all'}
+              onMore={(value) => {
+                setMovingItem(value);
+                setPicker('move');
+              }}
+            />
           )}
           contentContainerStyle={
-            items.length === 0 ? styles.emptyList : styles.list
+            visibleItems.length === 0 ? styles.emptyList : styles.list
           }
           refreshing={loading}
           onRefresh={onRefresh}
           ListEmptyComponent={
             <View style={styles.emptyState}>
               <Text style={styles.emptyTitle}>
-                {error ? 'Could not load items' : 'Nothing saved yet'}
+                {error
+                  ? 'Could not load items'
+                  : items.length
+                    ? 'No matching items'
+                    : 'Nothing saved yet'}
               </Text>
               <Text style={styles.emptyBody}>
-                {error || 'Tap + and start writing.'}
+                {error ||
+                  (items.length
+                    ? 'Try a different filter.'
+                    : 'Tap + and start writing.')}
               </Text>
             </View>
           }
         />
       )}
+      {picker === 'list' ? (
+        <ListPicker
+          lists={lists}
+          items={items}
+          selectedId={listId}
+          includeAll
+          allowDelete
+          onSelect={(value) => {
+            setListId(value);
+            setPicker(null);
+          }}
+          onCreate={onCreateList}
+          onDelete={onDeleteList}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === 'tags' ? (
+        <TagPicker
+          tags={tagOptions}
+          selected={selectedTags}
+          mode="filter"
+          onToggle={toggleTag}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === 'platform' ? (
+        <PlatformPicker
+          platforms={platformOptions}
+          selected={platform}
+          onSelect={(value) => {
+            setPlatform(value);
+            setPicker(null);
+          }}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
+      {picker === 'move' && movingItem ? (
+        <ListPicker
+          lists={lists}
+          items={items}
+          selectedId={String(movingItem.listId || '1')}
+          onSelect={async (value) => {
+            setPicker(null);
+            try {
+              await onMoveItem(movingItem, value);
+            } catch (cause) {
+              showEditorError('Could not move item', cause.message);
+            }
+          }}
+          onCreate={onCreateList}
+          onClose={() => setPicker(null)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -1343,7 +1490,16 @@ function DetailScreen({
 }
 
 const EditorScreen = forwardRef(function EditorScreen(
-  { item, mode = 'note', onClose, onSaved },
+  {
+    item,
+    mode = 'note',
+    lists,
+    items,
+    tagOptions,
+    onCreateList,
+    onClose,
+    onSaved,
+  },
   ref,
 ) {
   const isComment = mode === 'comment';
@@ -1352,6 +1508,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   const [tags, setTags] = useState([]);
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
+  const [listId, setListId] = useState(item?.listId || '1');
+  const [listPickerOpen, setListPickerOpen] = useState(false);
   const initialImages = item?.payload?.media || [];
   const [images, setImages] = useState(initialImages);
   const [selection, setSelection] = useState({
@@ -1384,8 +1542,12 @@ const EditorScreen = forwardRef(function EditorScreen(
     setText(value);
   };
 
-  const addTag = () => {
-    const tag = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+  const addTag = (value = tagText) => {
+    const entered = value.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+    const tag =
+      tagOptions.find(
+        (option) => option.name.toLowerCase() === entered.toLowerCase(),
+      )?.name || entered;
     if (
       tag &&
       !tags.some((current) => current.toLowerCase() === tag.toLowerCase())
@@ -1725,6 +1887,7 @@ const EditorScreen = forwardRef(function EditorScreen(
     if (
       textRef.current === initialText &&
       tags.length === 0 &&
+      listId === (item?.listId || '1') &&
       !tagText.trim() &&
       images.length === initialImages.length &&
       images.every((entry, index) => entry.id === initialImages[index].id)
@@ -1798,14 +1961,20 @@ const EditorScreen = forwardRef(function EditorScreen(
             ...(!isComment ? { payload: { ...item.payload, media } } : {}),
           })
         : manualCapture
-          ? await createSavedPayload(manualCapture, undefined, savedTags)
+          ? await createSavedPayload(
+              manualCapture,
+              undefined,
+              savedTags,
+              listId,
+            )
           : media.length
             ? await createSavedPayload(
                 { schemaVersion: 1, media },
                 text,
                 savedTags,
+                listId,
               )
-            : await createSavedItem(text, savedTags);
+            : await createSavedItem(text, savedTags, listId);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
@@ -1879,6 +2048,21 @@ const EditorScreen = forwardRef(function EditorScreen(
             >
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel={`List: ${lists.find((list) => list.id === listId)?.name || 'Inbox'}`}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setListPickerOpen(true);
+                }}
+                style={styles.editorListChip}
+              >
+                <Ionicons name="folder-outline" size={16} color="#52524f" />
+                <Text style={styles.editorListText}>
+                  {lists.find((list) => list.id === listId)?.name || 'Inbox'}
+                </Text>
+                <Ionicons name="chevron-down" size={13} color="#777773" />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="Add tag"
                 onPress={() => setAddingTag(true)}
                 style={({ pressed }) => [
@@ -1911,52 +2095,84 @@ const EditorScreen = forwardRef(function EditorScreen(
               ))}
             </ScrollView>
             {addingTag && (
-              <View style={styles.tagInputRow}>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                  maxLength={32}
-                  onChangeText={setTagText}
-                  onSubmitEditing={addTag}
-                  placeholder="Tag name"
-                  placeholderTextColor="#a3a3a0"
-                  returnKeyType="done"
-                  style={styles.tagInput}
-                  value={tagText}
-                />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel adding tag"
-                  hitSlop={8}
-                  onPress={() => {
-                    setAddingTag(false);
-                    setTagText('');
-                  }}
-                  style={({ pressed }) => [
-                    styles.smallIconButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons color="#777773" name="close" size={19} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Save tag"
-                  disabled={!tagText.trim()}
-                  hitSlop={8}
-                  onPress={addTag}
-                  style={({ pressed }) => [
-                    styles.smallIconButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons
-                    color={!tagText.trim() ? '#b5b5b1' : '#333330'}
-                    name="checkmark"
-                    size={20}
+              <View>
+                <View style={styles.tagInputRow}>
+                  <TextInput
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoFocus
+                    maxLength={32}
+                    onChangeText={setTagText}
+                    onSubmitEditing={() => addTag()}
+                    placeholder="Tag name"
+                    placeholderTextColor="#a3a3a0"
+                    returnKeyType="done"
+                    style={styles.tagInput}
+                    value={tagText}
                   />
-                </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel adding tag"
+                    hitSlop={8}
+                    onPress={() => {
+                      setAddingTag(false);
+                      setTagText('');
+                    }}
+                    style={({ pressed }) => [
+                      styles.smallIconButton,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Ionicons color="#777773" name="close" size={19} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Save tag"
+                    disabled={!tagText.trim()}
+                    hitSlop={8}
+                    onPress={() => addTag()}
+                    style={({ pressed }) => [
+                      styles.smallIconButton,
+                      pressed && styles.buttonPressed,
+                    ]}
+                  >
+                    <Ionicons
+                      color={!tagText.trim() ? '#b5b5b1' : '#333330'}
+                      name="checkmark"
+                      size={20}
+                    />
+                  </Pressable>
+                </View>
+                {tagOptions
+                  .filter(
+                    (option) =>
+                      option.name
+                        .toLowerCase()
+                        .includes(
+                          tagText.replace(/^#+/, '').trim().toLowerCase(),
+                        ) &&
+                      !tags.some(
+                        (tag) =>
+                          tag.toLowerCase() === option.name.toLowerCase(),
+                      ),
+                  )
+                  .slice(0, 5)
+                  .map((option) => (
+                    <Pressable
+                      key={option.id || option.name}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Use ${option.name} tag`}
+                      onPress={() => addTag(option.name)}
+                      style={styles.tagSuggestion}
+                    >
+                      <Text style={styles.tagSuggestionText}>
+                        #{option.name}
+                      </Text>
+                      <Text style={styles.tagSuggestionCount}>
+                        {option.itemCount} items
+                      </Text>
+                    </Pressable>
+                  ))}
               </View>
             )}
           </View>
@@ -2088,6 +2304,20 @@ const EditorScreen = forwardRef(function EditorScreen(
           )}
         </View>
       </KeyboardStickyView>
+      {listPickerOpen ? (
+        <ListPicker
+          lists={lists}
+          items={items}
+          selectedId={listId}
+          title="Choose a list"
+          onSelect={(value) => {
+            setListId(value);
+            setListPickerOpen(false);
+          }}
+          onCreate={onCreateList}
+          onClose={() => setListPickerOpen(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 });
@@ -2163,6 +2393,9 @@ export default function App() {
   const [apiConfig, setApiConfig] = useState({ apiUrl: '', token: '' });
   const [configLoaded, setConfigLoaded] = useState(false);
   const [items, setItems] = useState([]);
+  const [lists, setLists] = useState(BUILTIN_LISTS);
+  const [remoteTags, setRemoteTags] = useState([]);
+  const [remotePlatforms, setRemotePlatforms] = useState([]);
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -2201,6 +2434,21 @@ export default function App() {
       return undefined;
     }
     let active = true;
+    loadLists()
+      .then((value) => {
+        if (active) setLists(value);
+      })
+      .catch(() => {});
+    getTags()
+      .then((value) => {
+        if (active) setRemoteTags(value);
+      })
+      .catch(() => {});
+    getPlatforms()
+      .then((value) => {
+        if (active) setRemotePlatforms(value);
+      })
+      .catch(() => {});
     const unsubscribe = subscribeSavedItems((savedItems) => {
       if (active) {
         setItems(savedItems);
@@ -2350,6 +2598,33 @@ export default function App() {
   }, [items]);
 
   const selectedItem = items.find((item) => item._localId === selectedItemId);
+  const tagCounts = new Map();
+  const platformCounts = new Map();
+  items.forEach((item) => {
+    (item.tags || []).forEach((name) => {
+      const key = name.toLowerCase();
+      const entry = tagCounts.get(key) || { id: key, name, itemCount: 0 };
+      entry.itemCount += 1;
+      tagCounts.set(key, entry);
+    });
+    if (item.platform)
+      platformCounts.set(
+        item.platform,
+        (platformCounts.get(item.platform) || 0) + 1,
+      );
+  });
+  if (loading && items.length === 0) {
+    remoteTags.forEach((tag) => tagCounts.set(tag.name.toLowerCase(), tag));
+    remotePlatforms.forEach((entry) =>
+      platformCounts.set(entry.id, entry.itemCount),
+    );
+  }
+  const tagOptions = [...tagCounts.values()].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+  const platformOptions = [...platformCounts.entries()].map(
+    ([id, itemCount]) => ({ id, itemCount }),
+  );
 
   const replaceItem = (updatedItem) => {
     setItems((current) =>
@@ -2357,6 +2632,29 @@ export default function App() {
         item._localId === updatedItem._localId ? updatedItem : item,
       ),
     );
+  };
+
+  const createList = async (name) => {
+    const { list, lists: updatedLists } = await createCollectionList(
+      name,
+      lists,
+    );
+    setLists(updatedLists);
+    return list;
+  };
+
+  const deleteList = async (id) => {
+    const updatedLists = await deleteCollectionList(id, lists);
+    setLists(updatedLists);
+    for (const item of items.filter((value) => String(value.listId) === id)) {
+      await updateSavedItem(item, { listId: '1' });
+    }
+    await refreshSavedItems();
+  };
+
+  const moveItem = async (item, listId) => {
+    if (String(item.listId || '1') === listId) return;
+    replaceItem(await updateSavedItem(item, { listId }));
   };
 
   const handleSaved = (savedItem) => {
@@ -2462,12 +2760,18 @@ export default function App() {
         ) : (
           <HomeScreen
             items={items}
+            lists={lists}
+            tagOptions={tagOptions}
+            platformOptions={platformOptions}
             loading={loading}
             error={error}
             onAdd={addItem}
             onOpen={openItem}
             onRefresh={loadItems}
             onSettings={() => setScreen('settings')}
+            onCreateList={createList}
+            onDeleteList={deleteList}
+            onMoveItem={moveItem}
           />
         )}
         <Modal
@@ -2485,6 +2789,10 @@ export default function App() {
                 : 'note'
             }`}
             item={selectedItem}
+            lists={lists}
+            items={items}
+            tagOptions={tagOptions}
+            onCreateList={createList}
             mode={
               selectedItem?.payload?.kind === 'share_capture'
                 ? 'comment'
@@ -2527,10 +2835,32 @@ const styles = StyleSheet.create({
   homeHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 22,
-    paddingBottom: 12,
+    paddingLeft: 20,
+    paddingRight: 13,
+    paddingTop: 12,
+    paddingBottom: 11,
+    gap: 5,
+  },
+  homeFilters: { alignItems: 'center', gap: 7, paddingRight: 8 },
+  filterChip: {
+    minHeight: 34,
+    maxWidth: 145,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#d6d6d2',
+    borderRadius: 8,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 10,
+  },
+  listFilterChip: { maxWidth: 95 },
+  filterChipActive: { borderColor: '#92928c', backgroundColor: '#eeeee9' },
+  filterText: {
+    flexShrink: 1,
+    color: '#333330',
+    fontSize: 13,
+    fontWeight: '600',
   },
   title: {
     color: '#1d1d1f',
@@ -2583,6 +2913,45 @@ const styles = StyleSheet.create({
     borderBottomColor: '#d9d9d6',
     paddingVertical: 17,
   },
+  previewSourceLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+    paddingRight: 32,
+  },
+  previewMark: {
+    width: 23,
+    height: 23,
+    borderRadius: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e9e9e6',
+  },
+  previewMarkText: { color: '#444440', fontSize: 12, fontWeight: '700' },
+  previewSource: { flex: 1, color: '#646460', fontSize: 12, fontWeight: '600' },
+  previewMore: {
+    width: 29,
+    height: 29,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewMoreOverlay: { position: 'absolute', right: 0, top: 14 },
+  previewFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 9,
+  },
+  previewPlace: { maxWidth: '55%', color: '#8a8a86', fontSize: 11 },
+  previewTags: {
+    flex: 1,
+    minWidth: 0,
+    color: '#6b6b67',
+    fontSize: 11,
+    textAlign: 'right',
+  },
+  previewWarning: { color: '#a63d36', fontSize: 11 },
   noteCardPressed: {
     opacity: 0.56,
   },
@@ -2738,6 +3107,29 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: '#ffffff',
   },
+  editorListChip: {
+    minHeight: 30,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+    paddingHorizontal: 10,
+  },
+  editorListText: { color: '#52524f', fontSize: 12, fontWeight: '600' },
+  tagSuggestion: {
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#eeeeeb',
+  },
+  tagSuggestionText: { color: '#333330', fontSize: 13 },
+  tagSuggestionCount: { color: '#8a8a86', fontSize: 11 },
   tagChip: {
     maxWidth: 180,
     minHeight: 30,

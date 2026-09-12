@@ -5,7 +5,7 @@ import { savedItems } from './service.js';
 import { mobileCapture } from '../mobile-capture.js';
 
 export async function createFromLink(db: Database, input: {
-  url: string; annotation?: string; tags?: string[]; idempotencyKey: string;
+  url: string; annotation?: string; tags?: string[]; listId?: string; idempotencyKey: string;
 }, validateUrl: typeof validateWebUrl = validateWebUrl) {
   let url: URL;
   try { url = new URL(input.url); }
@@ -22,9 +22,9 @@ export async function createFromLink(db: Database, input: {
   const { buildManualCapture, normalizeSavedItem, writableSavedItem } = await mobileCapture();
   const capture = buildManualCapture(url.href);
   const item = capture?.identity?.platform
-    ? writableSavedItem(normalizeSavedItem({ payload: capture, annotation: input.annotation ?? '', tags: input.tags ?? [] }))
+    ? writableSavedItem(normalizeSavedItem({ payload: capture, annotation: input.annotation ?? '', tags: input.tags ?? [], listId: input.listId }))
     : { itemType: 'link', sourceUrl: url.href, canonicalUrl: url.href,
-        annotation: input.annotation ?? '', tags: input.tags ?? [], processStatus: 'pending',
+        annotation: input.annotation ?? '', tags: input.tags ?? [], listId: input.listId, processStatus: 'pending',
         payload: { schemaVersion: 1 } };
   if (item.itemType === 'social') {
     item.payload.processing = { processorVersion: 1, attempts: 0, methods: ['social-capture'], issues: [] };
