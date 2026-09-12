@@ -193,10 +193,10 @@ export function parseInstagramPage(html, identity) {
     }),
   );
   const body =
+    post?.caption?.text ||
     post?.edge_media_to_caption?.edges
       ?.map((edge) => edge.node?.text || '')
       .join('\n') ||
-    post?.caption?.text ||
     profile?.biography ||
     structured?.articleBody ||
     structured?.caption ||

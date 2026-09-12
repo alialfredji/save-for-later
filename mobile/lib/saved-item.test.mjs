@@ -57,6 +57,20 @@ test('maps provider output to bounded canonical payload', () => {
   assert.equal(payload.links[0].url, 'https://example.com/story');
 });
 
+test('successful retry clears previous extraction failures', () => {
+  const payload = canonicalPayloadFromExtraction(
+    { content: { body: 'Recovered post' } },
+    {
+      processing: {
+        attempts: 1,
+        issues: [{ code: 'capture_enrichment_failed' }],
+      },
+    },
+  );
+  assert.equal(payload.processing.attempts, 2);
+  assert.deepEqual(payload.processing.issues, []);
+});
+
 test('client validation enforces canonical collection limits', () => {
   const item = normalizeSavedItem({
     annotation: 'x',

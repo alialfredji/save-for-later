@@ -351,11 +351,19 @@ export function parseThreadsPage(html, identity) {
         });
   const replies = new Map();
   for (const connection of conversations)
-    for (const [threadIndex, edge] of connection.edges.entries())
-      for (const [positionInThread, item] of (
-        edge.node?.thread_items || []
-      ).entries()) {
+    for (const [threadIndex, edge] of connection.edges.entries()) {
+      const threadItems = edge.node?.thread_items || [];
+      const savedPosition = threadItems.findIndex(
+        (entry) => entry.post?.code === identity.objectId,
+      );
+      for (const [positionInThread, item] of threadItems.entries()) {
         const post = item.post;
+        // A shared reply can expose its parent and siblings. They are not replies to it.
+        if (
+          root?.text_post_app_info?.is_reply &&
+          (savedPosition < 0 || positionInThread <= savedPosition)
+        )
+          continue;
         if (
           !post?.code ||
           post.code === identity.objectId ||
@@ -363,10 +371,15 @@ export function parseThreadsPage(html, identity) {
         )
           continue;
         const media = mediaOf(post);
+        const parent = threadItems[positionInThread - 1]?.post;
         replies.set(post.code, {
           threadIndex,
           positionInThread,
           id: post.pk || post.id || post.code,
+          parentId:
+            positionInThread > 0
+              ? parent?.pk || parent?.id || parent?.code || null
+              : root?.pk || root?.id || root?.code || null,
           objectId: post.code,
           canonicalUrl: post.user?.username
             ? `https://www.threads.com/@${post.user.username}/post/${post.code}`
@@ -385,6 +398,7 @@ export function parseThreadsPage(html, identity) {
           relations: relationsOf(post),
         });
       }
+    }
   const truncated =
     replies.size > MAX_REPLIES ||
     conversations.some(

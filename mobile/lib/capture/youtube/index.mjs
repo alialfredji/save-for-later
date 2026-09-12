@@ -500,6 +500,11 @@ function videoFromPlayer(player, identity) {
   const details = player?.videoDetails || {};
   const microformat = player?.microformat?.playerMicroformatRenderer || {};
   const thumbnail = largestThumbnail(details.thumbnail?.thumbnails);
+  const count = (value) =>
+    /^(0|[1-9]\d*)$/.test(String(value ?? '')) &&
+    Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : undefined;
   return {
     content: {
       title: textValue(details.title),
@@ -508,7 +513,10 @@ function videoFromPlayer(player, identity) {
       body: textValue(details.shortDescription),
       publishedAt: textValue(microformat.publishDate || microformat.uploadDate),
       durationSeconds: Number(details.lengthSeconds) || undefined,
-      stats: details.viewCount ? { views: Number(details.viewCount) } : {},
+      stats: {
+        views: count(microformat.viewCount ?? details.viewCount),
+        likes: count(microformat.likeCount),
+      },
     },
     media: thumbnail ? [{ kind: 'thumbnail', position: 0, ...thumbnail }] : [],
     relations: [],

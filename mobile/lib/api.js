@@ -24,6 +24,10 @@ function normalizeApiUrl(value) {
 
 export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
+  if (Platform.OS === 'web') {
+    cachedConfig = { apiUrl: process.env.EXPO_PUBLIC_API_URL || '', token: '' };
+    return cachedConfig;
+  }
   const [storedUrl, token] = await Promise.all([
     SecureStore.getItemAsync(API_URL_KEY),
     SecureStore.getItemAsync(API_TOKEN_KEY),
@@ -111,6 +115,32 @@ export async function checkApiConnection(config) {
     headers: { Authorization: `Bearer ${current.token}` },
   });
   return response.ok;
+}
+
+export async function fetchPublicCapture(url, options = {}) {
+  const result = await client.request('/v1/public-fetch', {
+    method: 'POST',
+    signal: options.signal,
+    body: JSON.stringify({
+      url: String(url),
+      method: options.method || 'GET',
+      redirect: options.redirect === 'manual' ? 'manual' : 'follow',
+      headers: Object.fromEntries(new Headers(options.headers).entries()),
+      body: options.body,
+    }),
+  });
+  const headers = new Headers({
+    'content-length': String(result.contentLength),
+  });
+  if (result.location) headers.set('location', result.location);
+  return {
+    ok: result.status >= 200 && result.status < 300,
+    status: result.status,
+    url: result.url,
+    headers,
+    text: async () => result.body,
+    json: async () => JSON.parse(result.body),
+  };
 }
 
 export function fileUrl(storagePath) {

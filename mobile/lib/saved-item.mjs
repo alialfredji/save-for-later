@@ -60,6 +60,15 @@ function mediaEntry(entry, index) {
   });
 }
 
+function optionalMedia(entries) {
+  if (!Array.isArray(entries)) return undefined;
+  const media = entries
+    .slice(0, MAX_MEDIA)
+    .map(mediaEntry)
+    .filter((entry) => entry.sourceUrl);
+  return media.length ? media : undefined;
+}
+
 function linksFrom(result) {
   return (result.links || result.relations || [])
     .map((entry) =>
@@ -76,35 +85,53 @@ function linksFrom(result) {
 }
 
 function commentsFrom(result) {
-  const provided = result.comments;
+  const provided = result.comments || result.conversation;
   const candidates = Array.isArray(provided?.items)
     ? provided.items
-    : Array.isArray(result.conversation)
-      ? result.conversation
-      : (result.relations || []).filter(
-          (entry) =>
-            /comment|reply|conversation/i.test(entry.type || '') &&
-            (entry.text || entry.content?.body),
-        );
-  const items = candidates.slice(0, MAX_COMMENTS).map((entry, index) => ({
-    id: text(entry.id || entry.objectId),
-    parentId: text(entry.parentId),
-    author:
-      entry.author || entry.authorName
-        ? compact({
-            platformId: text(entry.author?.platformId || entry.authorId),
-            name: text(entry.author?.name || entry.authorName || entry.author),
-            handle: text(entry.author?.handle || entry.authorHandle),
-            profileUrl: text(entry.author?.profileUrl || entry.authorUrl),
-          })
-        : undefined,
-    text: text(entry.text || entry.content?.body) || '',
-    createdAt: isoDate(entry.createdAt || entry.publishedAt),
-    likes: number(entry.likes),
-    position: number(entry.position) ?? index,
-  }));
+    : (result.relations || []).filter(
+        (entry) =>
+          /comment|reply|conversation/i.test(entry.type || '') &&
+          (entry.text || entry.content?.body),
+      );
+  const items = candidates.slice(0, MAX_COMMENTS).map((entry, index) =>
+    compact({
+      id: text(entry.id || entry.objectId),
+      parentId: text(entry.parentId),
+      author:
+        entry.author || entry.authorName || entry.content?.author
+          ? compact({
+              platformId: text(entry.author?.platformId || entry.authorId),
+              name: text(
+                entry.author?.name ||
+                  entry.authorName ||
+                  entry.content?.author ||
+                  entry.author,
+              ),
+              handle: text(
+                entry.author?.handle ||
+                  entry.authorHandle ||
+                  entry.content?.authorHandle,
+              ),
+              profileUrl: text(
+                entry.author?.profileUrl ||
+                  entry.authorUrl ||
+                  entry.content?.authorUrl,
+              ),
+            })
+          : undefined,
+      text: text(entry.text || entry.content?.body) || '',
+      createdAt: isoDate(
+        entry.createdAt || entry.publishedAt || entry.content?.publishedAt,
+      ),
+      likes: number(entry.likes ?? entry.content?.stats?.likes),
+      position: number(entry.position) ?? index,
+      media: optionalMedia(entry.media),
+    }),
+  );
   if (!items.length) return undefined;
-  const reportedCount = number(provided?.reportedCount);
+  const reportedCount = number(
+    provided?.reportedCount ?? provided?.reportedReplyCount,
+  );
   const truncated =
     Boolean(provided?.truncated) ||
     candidates.length > MAX_COMMENTS ||
@@ -116,6 +143,40 @@ function commentsFrom(result) {
     truncated,
     items,
   };
+}
+
+function articlesFrom(result) {
+  const articles = [];
+  const visit = (children, parentUrl) => {
+    for (const child of children || []) {
+      if (
+        child.identity?.objectType === 'article' &&
+        child.identity.canonicalUrl
+      ) {
+        articles.push(
+          compact({
+            url: text(child.identity.canonicalUrl),
+            sourcePostUrl: text(parentUrl),
+            title: text(child.content?.title),
+            text: text(child.content?.body)?.slice(0, 100_000),
+            author: text(child.content?.author),
+            publishedAt: isoDate(child.content?.publishedAt),
+            modifiedAt: isoDate(child.content?.modifiedAt),
+            links: Array.isArray(child.links)
+              ? child.links.slice(0, 50)
+              : undefined,
+            media: (child.media || [])
+              .slice(0, MAX_MEDIA)
+              .map(mediaEntry)
+              .filter((entry) => entry.sourceUrl),
+          }),
+        );
+      }
+      visit(child.relatedItems, child.identity?.canonicalUrl || parentUrl);
+    }
+  };
+  visit(result.relatedItems, result.identity?.canonicalUrl);
+  return articles.slice(0, 3);
 }
 
 function engagementFrom(content, capturedAt) {
@@ -142,6 +203,13 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     .filter(Boolean)
     .join('\n\n');
   const media = (result.media || []).slice(0, MAX_MEDIA).map(mediaEntry);
+  const articles = articlesFrom(result);
+  const links = linksFrom(result);
+  for (const article of articles)
+    if (!links.some((link) => link.url === article.url))
+      links.push(
+        compact({ type: 'article', url: article.url, title: article.title }),
+      );
 
   if (result.transcript?.text && media.length) {
     const target = media.find((entry) => entry.type === 'video') || media[0];
@@ -156,7 +224,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     });
   }
 
-  const issues = [...(previous.processing?.issues || [])];
+  const issues = [];
   for (const warning of result.warnings || []) {
     issues.push({
       stage: 'extraction',
@@ -182,6 +250,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
             name: text(content.author),
             handle: text(content.authorHandle),
             profileUrl: text(content.authorUrl),
+            followers: number(content.followers),
             avatar: content.authorAvatar
               ? { sourceUrl: text(content.authorAvatar) }
               : undefined,
@@ -190,7 +259,8 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     engagement: engagementFrom(content, result.capturedAt),
     media: media.length ? media : undefined,
     comments: commentsFrom(result),
-    links: linksFrom(result).length ? linksFrom(result) : undefined,
+    links: links.length ? links : undefined,
+    articles: articles.length ? articles : undefined,
     processing: {
       processorVersion: 1,
       attempts: (previous.processing?.attempts || 0) + 1,
@@ -279,7 +349,14 @@ export function validateSavedItem(item) {
     issues.push('too many media items');
   if ((item.payload?.comments?.items || []).length > MAX_COMMENTS)
     issues.push('too many comments');
-  const transcriptBytes = (item.payload?.media || []).reduce(
+  const allMedia = [
+    ...(item.payload?.media || []),
+    ...(item.payload?.comments?.items || []).flatMap(
+      (comment) => comment.media || [],
+    ),
+    ...(item.payload?.articles || []).flatMap((article) => article.media || []),
+  ];
+  const transcriptBytes = allMedia.reduce(
     (total, media) =>
       total +
       new TextEncoder().encode(media.transcript?.text || '').length +

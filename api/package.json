@@ -10,7 +10,7 @@
     "start": "node --env-file-if-exists=.env dist/src/server.js",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test test/**/*.test.ts",
+    "test": "node --import tsx --test test/*.test.ts",
     "test:migration-fixtures": "node --import tsx scripts/verify-migration-fixtures.ts",
     "capture:docs-links": "node --import tsx scripts/capture-documented-links.mjs --write",
     "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
