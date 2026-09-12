@@ -85,7 +85,7 @@ export function normalizeRedditFeed(identity: Identity, xml: string,
       text: content(entry).markdown, createdAt: timestamp(entry), position: items.length });
   }
   const issues = [{ stage: 'comments', code: 'REDDIT_FEED_THREAD_PARTIAL',
-    message: 'The public feed may omit older comments and reply relationships; retry with approved API access for a complete thread.',
+    message: 'The public feed may omit older comments, reply relationships, and gallery or video media; open the original for those details.',
     retryable: true }];
   const payload = payloadSchema.parse({ schemaVersion: 1,
     content: { text, createdAt: timestamp(post) }, author: author(post),
