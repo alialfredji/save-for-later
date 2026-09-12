@@ -37,6 +37,17 @@ test('accepts bounded article and comment media in version 1 payloads', () => {
   assert.equal(payload.articles?.[0]?.text, 'Full body');
 });
 
+test('accepts local video transcription jobs and rejects extra error fields', () => {
+  const payload = {
+    schemaVersion: 1,
+    media: [{ id: 'video-1', type: 'video', position: 0 }],
+    transcript: { state: 'pending', engine: 'apple_speech_transcriber', text: '', items: [{ media_index: 0, state: 'pending', text: '', error: null }] },
+    jobs: { transcription: { state: 'pending', attempts: 0, updated_at: new Date().toISOString(), error: null } },
+  };
+  assert.equal(parsePayload(payload).jobs?.transcription.state, 'pending');
+  assert.throws(() => parsePayload({ ...payload, jobs: { transcription: { ...payload.jobs.transcription, error: { code: 'failed', message: 'Failed', url: 'https://private.example/video' } } } }));
+});
+
 test('uses a conflict for an explicit unsupported schema version', () => {
   assert.throws(() => parsePayload({ schemaVersion: 2 }), (error) => error instanceof ApiError && error.statusCode === 409);
 });

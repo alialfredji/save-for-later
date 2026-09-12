@@ -43,11 +43,12 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
-  if (Platform.OS !== 'web')
+  if (Platform.OS !== 'web') {
     await Promise.all([
       SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
       SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
     ]);
+  }
   cachedConfig = { apiUrl: normalizedUrl, token: cleanToken };
   return cachedConfig;
 }
