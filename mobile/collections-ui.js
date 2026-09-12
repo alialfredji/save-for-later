@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -14,58 +13,56 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SourceIcon } from './source-icon';
 import { adaptiveColor } from './lib/theme';
+import { useThemedStyles } from './lib/theme';
+import { HapticPressable as Pressable } from './components/HapticPressable';
 
-const INK = adaptiveColor('#1d1d1f');
-const MUTED = adaptiveColor('#777773');
-const LINE = adaptiveColor('#dededb');
+const INK = () => adaptiveColor('#1d1d1f');
+const MUTED = () => adaptiveColor('#777773');
+const LINE = () => adaptiveColor('#dededb');
 
 export function CollectionSheet({ title, note, onClose, children }) {
+  const styles = useThemedStyles(baseStyles);
   return (
     <Modal
       visible
-      transparent
-      presentationStyle="overFullScreen"
+      presentationStyle="fullScreen"
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <Pressable
-          accessibilityLabel="Close picker"
-          style={styles.backdrop}
-          onPress={onClose}
-        />
-        <KeyboardAvoidingView
-          style={styles.keyboardWrap}
-          pointerEvents="box-none"
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <KeyboardAvoidingView
+        style={styles.keyboardWrap}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <SafeAreaView
+          edges={['top', 'right', 'bottom', 'left']}
+          style={styles.sheet}
         >
-          <SafeAreaView edges={['bottom']} style={styles.sheet}>
-            <View style={styles.heading}>
-              <Text style={styles.title}>{title}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close"
-                onPress={onClose}
-                style={styles.close}
-              >
-                <Ionicons name="close" size={22} color={INK} />
-              </Pressable>
-            </View>
-            {note ? <Text style={styles.note}>{note}</Text> : null}
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              style={styles.choices}
+          <View style={styles.heading}>
+            <Text style={styles.title}>{title}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              onPress={onClose}
+              style={styles.close}
             >
-              {children}
-            </ScrollView>
-          </SafeAreaView>
-        </KeyboardAvoidingView>
-      </View>
+              <Ionicons name="close" size={22} color={INK()} />
+            </Pressable>
+          </View>
+          {note ? <Text style={styles.note}>{note}</Text> : null}
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            style={styles.choices}
+          >
+            {children}
+          </ScrollView>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </Modal>
   );
 }
 
 export function Choice({ label, count, selected, onPress, action, icon }) {
+  const styles = useThemedStyles(baseStyles);
   return (
     <View style={styles.choiceWrap}>
       <Pressable
@@ -79,7 +76,9 @@ export function Choice({ label, count, selected, onPress, action, icon }) {
           {label}
         </Text>
         {count != null ? <Text style={styles.count}>{count}</Text> : null}
-        {selected ? <Ionicons name="checkmark" size={19} color={INK} /> : null}
+        {selected ? (
+          <Ionicons name="checkmark" size={19} color={INK()} />
+        ) : null}
       </Pressable>
       {action}
     </View>
@@ -97,7 +96,9 @@ export function ListPicker({
   onCreate,
   onDelete,
   onClose,
+  embedded = false,
 }) {
+  const styles = useThemedStyles(baseStyles);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(null);
@@ -139,22 +140,8 @@ export function ListPicker({
     }
   };
 
-  return (
-    <CollectionSheet
-      title={
-        deleting
-          ? `Delete ${deleting.name}?`
-          : creating
-            ? 'New list'
-            : title || (includeAll ? 'Choose a list' : 'Move to list')
-      }
-      note={
-        deleting
-          ? `${counts.get(deleting.id) || 0} items will move to Inbox.`
-          : 'Each item belongs to one list.'
-      }
-      onClose={onClose}
-    >
+  const content = (
+    <>
       {creating ? (
         <>
           <TextInput
@@ -162,6 +149,7 @@ export function ListPicker({
             autoCapitalize="words"
             maxLength={40}
             placeholder="List name"
+            placeholderTextColor={adaptiveColor('#8a8a86')}
             value={name}
             onChangeText={setName}
             onSubmitEditing={create}
@@ -227,11 +215,40 @@ export function ListPicker({
         </>
       )}
       {error ? <Text style={styles.error}>{error}</Text> : null}
+    </>
+  );
+  if (embedded) return content;
+  return (
+    <CollectionSheet
+      title={
+        deleting
+          ? `Delete ${deleting.name}?`
+          : creating
+            ? 'New list'
+            : title || (includeAll ? 'Choose a list' : 'Move to list')
+      }
+      note={
+        deleting
+          ? `${counts.get(deleting.id) || 0} items will move to Inbox.`
+          : 'Each item belongs to one list.'
+      }
+      onClose={onClose}
+    >
+      {content}
     </CollectionSheet>
   );
 }
 
-export function TagPicker({ tags, selected, mode, onToggle, onAdd, onClose }) {
+export function TagPicker({
+  tags,
+  selected,
+  mode,
+  onToggle,
+  onAdd,
+  onClose,
+  embedded = false,
+}) {
+  const styles = useThemedStyles(baseStyles);
   const [query, setQuery] = useState('');
   const normalized = query.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
   const matches = tags.filter(
@@ -242,20 +259,13 @@ export function TagPicker({ tags, selected, mode, onToggle, onAdd, onClose }) {
   const exact = tags.some(
     (tag) => tag.name.toLowerCase() === normalized.toLowerCase(),
   );
-  return (
-    <CollectionSheet
-      title={mode === 'filter' ? 'Filter by tags' : 'Add a tag'}
-      note={
-        mode === 'filter'
-          ? 'Selected tags match any item.'
-          : 'Choose an existing tag or create a new one.'
-      }
-      onClose={onClose}
-    >
+  const content = (
+    <>
       <TextInput
         autoCapitalize="none"
         autoCorrect={false}
         placeholder="Search tags"
+        placeholderTextColor={adaptiveColor('#8a8a86')}
         value={query}
         onChangeText={setQuery}
         style={styles.input}
@@ -290,6 +300,20 @@ export function TagPicker({ tags, selected, mode, onToggle, onAdd, onClose }) {
           </Pressable>
         </View>
       ) : null}
+    </>
+  );
+  if (embedded) return content;
+  return (
+    <CollectionSheet
+      title={mode === 'filter' ? 'Filter by tags' : 'Add a tag'}
+      note={
+        mode === 'filter'
+          ? 'Selected tags match any item.'
+          : 'Choose an existing tag or create a new one.'
+      }
+      onClose={onClose}
+    >
+      {content}
     </CollectionSheet>
   );
 }
@@ -334,23 +358,12 @@ export function PlatformPicker({ platforms, selected, onSelect, onClose }) {
   );
 }
 
-const styles = StyleSheet.create({
-  overlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.28)',
-  },
-  keyboardWrap: { flex: 1, justifyContent: 'flex-end' },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-  },
+const baseStyles = StyleSheet.create({
+  keyboardWrap: { flex: 1 },
   sheet: {
-    maxHeight: '82%',
-    backgroundColor: adaptiveColor('#ffffff'),
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    paddingHorizontal: 19,
-    paddingTop: 10,
+    flex: 1,
+    backgroundColor: adaptiveColor('#f7f7f5'),
+    paddingHorizontal: 20,
   },
   heading: {
     minHeight: 49,
@@ -358,20 +371,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  title: { color: INK, fontSize: 17, fontWeight: '600' },
+  title: { color: INK(), fontSize: 17, fontWeight: '600' },
   close: {
     width: 38,
     height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  note: { color: MUTED, fontSize: 12, lineHeight: 17, marginBottom: 10 },
-  choices: { flexGrow: 0 },
+  note: { color: MUTED(), fontSize: 12, lineHeight: 17, marginBottom: 10 },
+  choices: { flex: 1 },
   choiceWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LINE,
+    borderBottomColor: LINE(),
   },
   choice: {
     flex: 1,
@@ -382,17 +395,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 3,
   },
   choiceIcon: { width: 20, alignItems: 'center' },
-  choiceText: { flex: 1, color: INK, fontSize: 14 },
-  count: { color: MUTED, fontSize: 12 },
+  choiceText: { flex: 1, color: INK(), fontSize: 14 },
+  count: { color: MUTED(), fontSize: 12 },
   delete: { padding: 10 },
-  deleteText: { color: MUTED, fontSize: 12 },
+  deleteText: { color: MUTED(), fontSize: 12 },
   input: {
     minHeight: 44,
     borderWidth: 1,
-    borderColor: LINE,
+    borderColor: LINE(),
     borderRadius: 9,
     paddingHorizontal: 12,
-    color: INK,
+    color: INK(),
     backgroundColor: adaptiveColor('#f7f7f5'),
     marginVertical: 8,
   },
@@ -401,7 +414,7 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 40,
     borderWidth: 1,
-    borderColor: LINE,
+    borderColor: LINE(),
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
@@ -412,9 +425,9 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: INK,
+    backgroundColor: INK(),
   },
-  actionText: { color: INK, fontSize: 13, fontWeight: '600' },
+  actionText: { color: INK(), fontSize: 13, fontWeight: '600' },
   primaryText: {
     color: adaptiveColor('#ffffff'),
     fontSize: 13,

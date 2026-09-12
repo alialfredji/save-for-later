@@ -7,8 +7,15 @@ import {
   useState,
 } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import {
+  DarkTheme,
+  DefaultTheme,
+  NavigationContainer,
+  useNavigationContainerRef,
+} from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import {
@@ -23,6 +30,7 @@ import {
 } from 'expo-speech-recognition';
 import { useIncomingShare } from 'expo-sharing';
 import NoteDetailScreen from './components/NoteDetailScreen';
+import { HapticPressable as Pressable } from './components/HapticPressable';
 import {
   KeyboardAwareScrollView,
   KeyboardProvider,
@@ -31,21 +39,19 @@ import {
 import {
   ActivityIndicator,
   Alert,
-  Animated,
+  Appearance,
   AppState,
   FlatList,
   Image,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
-  PanResponder,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
+  useColorScheme,
   View,
 } from 'react-native';
 import {
@@ -82,6 +88,7 @@ import {
   authenticatedFileSource,
   captureReddit,
   checkApiConnection,
+  fileUrl,
   fetchSubstackViaLocalQa,
   fetchPublicCapture,
   getApiConfig,
@@ -93,7 +100,12 @@ import {
   uploadImage,
   webStoredImageUrl,
 } from './lib/api';
-import { adaptiveColor } from './lib/theme';
+import {
+  adaptiveColor,
+  setActiveScheme,
+  ThemeContext,
+  useThemedStyles,
+} from './lib/theme';
 import {
   BUILTIN_LISTS,
   loadLists,
@@ -101,12 +113,18 @@ import {
   deleteList as deleteCollectionList,
 } from './lib/collections';
 import {
+  Choice,
+  CollectionSheet,
   ListPicker,
   TagPicker,
   PlatformPicker,
   platformLabel,
 } from './collections-ui';
 import { SourceIcon } from './source-icon';
+import { impactHaptic, selectionHaptic, successHaptic } from './lib/haptics';
+import { noteDetailMarkdown } from './lib/note-detail-markdown.mjs';
+
+const Stack = createNativeStackNavigator();
 
 const EMPTY_SHARE_STATE = {
   clearSharedPayloads: () => {},
@@ -135,6 +153,7 @@ function MediaImage({
   resizeMode = 'contain',
   style,
 }) {
+  const styles = useThemedStyles(baseStyles);
   const [webUri, setWebUri] = useState(null);
   useEffect(() => {
     if (Platform.OS !== 'web' || !storagePath || uri) return undefined;
@@ -245,20 +264,6 @@ function formatNoteDate(value) {
   });
 }
 
-function selectionHaptic() {
-  Haptics.selectionAsync().catch(() => {});
-}
-
-function impactHaptic() {
-  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-}
-
-function successHaptic() {
-  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-    () => {},
-  );
-}
-
 function notePresentation(item) {
   const payload = item.payload || {};
   const sourceContent = payload.content || {};
@@ -325,70 +330,8 @@ function captureByline(item) {
   return [author, ...counts].filter(Boolean).join(' · ');
 }
 
-function NativePage({ children, onBack }) {
-  const { width } = useWindowDimensions();
-  const [translateX] = useState(() => new Animated.Value(width));
-
-  useEffect(() => {
-    Animated.spring(translateX, {
-      toValue: 0,
-      damping: 25,
-      stiffness: 260,
-      mass: 0.9,
-      useNativeDriver: true,
-    }).start();
-  }, [translateX]);
-
-  const close = useCallback(() => {
-    selectionHaptic();
-    Animated.timing(translateX, {
-      toValue: width,
-      duration: 220,
-      useNativeDriver: true,
-    }).start(({ finished }) => {
-      if (finished) {
-        onBack();
-      }
-    });
-  }, [onBack, translateX, width]);
-
-  const panResponder = PanResponder.create({
-    onMoveShouldSetPanResponder: (_, gesture) =>
-      gesture.x0 < 28 && gesture.dx > 8 && Math.abs(gesture.dy) < 18,
-    onPanResponderMove: (_, gesture) => {
-      translateX.setValue(Math.max(0, gesture.dx));
-    },
-    onPanResponderRelease: (_, gesture) => {
-      if (gesture.dx > 88 || gesture.vx > 0.55) {
-        close();
-        return;
-      }
-      Animated.spring(translateX, {
-        toValue: 0,
-        damping: 24,
-        stiffness: 300,
-        useNativeDriver: true,
-      }).start();
-    },
-    onPanResponderTerminate: () => {
-      Animated.spring(translateX, {
-        toValue: 0,
-        useNativeDriver: true,
-      }).start();
-    },
-  });
-
-  return (
-    <Animated.View
-      style={[styles.nativePage, { transform: [{ translateX }] }]}
-      {...panResponder.panHandlers}
-    >
-      {children(close)}
-    </Animated.View>
-  );
-}
-
 function NotePreview({ item, listName, showList, onPress, onMore }) {
+  const styles = useThemedStyles(baseStyles);
   const { body, title } = notePresentation(item);
   const excerpt = body.startsWith(title)
     ? body.slice(title.length).trim()
@@ -460,7 +403,7 @@ function NotePreview({ item, listName, showList, onPress, onMore }) {
       </Pressable>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Organize ${title}`}
+        accessibilityLabel={`Actions for ${title}`}
         hitSlop={8}
         onPress={() => onMore(item)}
         style={[styles.previewMore, styles.previewMoreOverlay]}
@@ -485,19 +428,21 @@ function HomeScreen({
   onAdd,
   onOpen,
   onRefresh,
-  onScrollOffset,
   onSettings,
   onCreateList,
   onDeleteList,
   onMoveItem,
-  initialFilters,
-  scrollOffset,
+  onEditItem,
+  onDeleteItem,
+  onAddItemTag,
 }) {
-  const [listId, setListId] = useState(initialFilters.listId);
-  const [selectedTags, setSelectedTags] = useState(initialFilters.selectedTags);
-  const [platform, setPlatform] = useState(initialFilters.platform);
+  const styles = useThemedStyles(baseStyles);
+  const [listId, setListId] = useState('1');
+  const [selectedTags, setSelectedTags] = useState([]);
+  const [platform, setPlatform] = useState('all');
   const [picker, setPicker] = useState(null);
   const [movingItem, setMovingItem] = useState(null);
+  const [feedback, setFeedback] = useState('');
   const filterScrollRef = useRef(null);
   const listName = lists.find((list) => list.id === listId)?.name || 'Inbox';
   const hasActiveFilters =
@@ -519,6 +464,43 @@ function HomeScreen({
         ? current.filter((value) => value !== tag)
         : [...current, tag],
     );
+
+  useEffect(() => {
+    if (!feedback) return undefined;
+    const timer = setTimeout(() => setFeedback(''), 1800);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const copyAction = async (value, message) => {
+    try {
+      await Clipboard.setStringAsync(value);
+      successHaptic();
+      setFeedback(message);
+      setPicker(null);
+    } catch {
+      showEditorError('Could not copy', 'Please try again.');
+    }
+  };
+
+  const confirmDeleteAction = () => {
+    const remove = async () => {
+      try {
+        await onDeleteItem(movingItem);
+        setPicker(null);
+        setFeedback('Item deleted');
+      } catch (cause) {
+        showEditorError('Could not delete', cause.message);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm('Delete saved item? This cannot be undone.')) remove();
+      return;
+    }
+    Alert.alert('Delete saved item?', 'This cannot be undone.', [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: remove },
+    ]);
+  };
 
   return (
     <SafeAreaView
@@ -583,36 +565,26 @@ function HomeScreen({
               color={adaptiveColor('#777773')}
             />
           </Pressable>
-        </ScrollView>
-        <View style={styles.detailActions}>
           {hasActiveFilters ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Reset filters to Inbox"
-              accessibilityHint="Clears list, tag, and platform filters"
-              hitSlop={8}
+              accessibilityLabel="Clear all filters"
               onPress={() => {
-                selectionHaptic();
                 setListId('1');
                 setSelectedTags([]);
                 setPlatform('all');
                 filterScrollRef.current?.scrollTo({ x: 0, animated: true });
               }}
-              style={({ pressed }) => [
-                styles.resetFiltersButton,
-                pressed && styles.buttonPressed,
-              ]}
+              style={styles.clearFilters}
             >
-              <Ionicons
-                color={adaptiveColor('#777773')}
-                name="close-circle-outline"
-                size={22}
-              />
+              <Text style={styles.clearFiltersText}>Clear</Text>
             </Pressable>
           ) : null}
+        </ScrollView>
+        <View style={styles.detailActions}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="API settings"
+            accessibilityLabel="Settings"
             hitSlop={8}
             onPress={onSettings}
             style={({ pressed }) => [
@@ -627,18 +599,6 @@ function HomeScreen({
               size={22}
             />
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add new saved item"
-            hitSlop={8}
-            onPress={onAdd}
-            style={({ pressed }) => [
-              styles.addButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Ionicons color={adaptiveColor('#ffffff')} name="add" size={24} />
-          </Pressable>
         </View>
       </View>
 
@@ -648,13 +608,12 @@ function HomeScreen({
         </View>
       ) : (
         <FlatList
-          contentOffset={{ x: 0, y: scrollOffset }}
           data={visibleItems}
           keyExtractor={(item) => item._localId}
           renderItem={({ item }) => (
             <NotePreview
               item={item}
-              onPress={() => onOpen(item, { listId, selectedTags, platform })}
+              onPress={() => onOpen(item)}
               listName={
                 lists.find((list) => list.id === String(item.listId || '1'))
                   ?.name || 'Inbox'
@@ -662,7 +621,7 @@ function HomeScreen({
               showList={listId === 'all'}
               onMore={(value) => {
                 setMovingItem(value);
-                setPicker('move');
+                setPicker('actions');
               }}
             />
           )}
@@ -671,10 +630,6 @@ function HomeScreen({
           }
           refreshing={loading}
           onRefresh={onRefresh}
-          onScroll={({ nativeEvent }) =>
-            onScrollOffset(nativeEvent.contentOffset.y)
-          }
-          scrollEventThrottle={16}
           ListEmptyComponent={
             <View style={styles.emptyState}>
               <Text style={styles.emptyTitle}>
@@ -694,6 +649,23 @@ function HomeScreen({
           }
         />
       )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Create note"
+        haptic="impact"
+        onPress={onAdd}
+        style={({ pressed }) => [
+          styles.addButton,
+          pressed && styles.buttonPressed,
+        ]}
+      >
+        <Ionicons color={adaptiveColor('#ffffff')} name="add" size={30} />
+      </Pressable>
+      {feedback ? (
+        <View style={styles.homeFeedback}>
+          <Text style={styles.homeFeedbackText}>{feedback}</Text>
+        </View>
+      ) : null}
       {picker === 'list' ? (
         <ListPicker
           lists={lists}
@@ -730,28 +702,173 @@ function HomeScreen({
           onClose={() => setPicker(null)}
         />
       ) : null}
-      {picker === 'move' && movingItem ? (
-        <ListPicker
-          lists={lists}
-          items={items}
-          selectedId={String(movingItem.listId || '1')}
-          onSelect={async (value) => {
-            setPicker(null);
-            try {
-              await onMoveItem(movingItem, value);
-            } catch (cause) {
-              showEditorError('Could not move item', cause.message);
-            }
-          }}
-          onCreate={onCreateList}
+      {['actions', 'move', 'itemTags'].includes(picker) && movingItem ? (
+        <CollectionSheet
+          title={
+            picker === 'move'
+              ? 'Move to list'
+              : picker === 'itemTags'
+                ? 'Add tags'
+                : 'Item actions'
+          }
+          note={
+            picker === 'actions'
+              ? notePresentation(movingItem).title
+              : undefined
+          }
           onClose={() => setPicker(null)}
-        />
+        >
+          {picker === 'move' ? (
+            <ListPicker
+              embedded
+              lists={lists}
+              items={items}
+              selectedId={String(movingItem.listId || '1')}
+              onSelect={async (value) => {
+                setPicker(null);
+                try {
+                  await onMoveItem(movingItem, value);
+                } catch (cause) {
+                  showEditorError('Could not move item', cause.message);
+                }
+              }}
+              onCreate={onCreateList}
+              onClose={() => setPicker(null)}
+            />
+          ) : picker === 'itemTags' ? (
+            <TagPicker
+              embedded
+              tags={tagOptions}
+              selected={movingItem.tags || []}
+              mode="add"
+              onAdd={async (tag) => {
+                try {
+                  const updated = await onAddItemTag(movingItem, tag);
+                  setMovingItem(updated);
+                  setFeedback('Tag added');
+                } catch (cause) {
+                  showEditorError('Could not add tag', cause.message);
+                }
+              }}
+              onClose={() => setPicker(null)}
+            />
+          ) : (
+            <>
+              <Choice
+                label="Open"
+                icon={
+                  <Ionicons
+                    name="open-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={() => {
+                  setPicker(null);
+                  onOpen(movingItem);
+                }}
+              />
+              <Choice
+                label="Edit"
+                icon={
+                  <Ionicons
+                    name="create-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={() => {
+                  setPicker(null);
+                  onEditItem(movingItem);
+                }}
+              />
+              <Choice
+                label="Move to list"
+                icon={
+                  <Ionicons
+                    name="folder-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={() => setPicker('move')}
+              />
+              <Choice
+                label="Add tags"
+                icon={
+                  <Ionicons
+                    name="pricetag-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={() => setPicker('itemTags')}
+              />
+              {movingItem.sourceUrl ? (
+                <Choice
+                  label="Copy link"
+                  icon={
+                    <Ionicons
+                      name="link-outline"
+                      size={20}
+                      color={adaptiveColor('#52524f')}
+                    />
+                  }
+                  onPress={() =>
+                    copyAction(movingItem.sourceUrl, 'Link copied')
+                  }
+                />
+              ) : null}
+              <Choice
+                label="Copy as Markdown"
+                icon={
+                  <Ionicons
+                    name="document-text-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={async () => {
+                  try {
+                    await getApiConfig();
+                    await copyAction(
+                      noteDetailMarkdown(movingItem, {
+                        resolveMediaUrl: fileUrl,
+                      }),
+                      'Markdown copied',
+                    );
+                  } catch {
+                    showEditorError('Could not copy', 'Please try again.');
+                  }
+                }}
+              />
+              <Choice
+                label="Delete"
+                icon={
+                  <Ionicons
+                    name="trash-outline"
+                    size={20}
+                    color={adaptiveColor('#a63d36')}
+                  />
+                }
+                onPress={confirmDeleteAction}
+              />
+            </>
+          )}
+        </CollectionSheet>
       ) : null}
     </SafeAreaView>
   );
 }
 
-function SettingsScreen({ initialConfig, onClose, onSaved }) {
+function SettingsScreen({
+  initialConfig,
+  onClose,
+  onSaved,
+  themeMode,
+  onThemeChange,
+}) {
+  const styles = useThemedStyles(baseStyles);
   const [apiUrl, setApiUrl] = useState(initialConfig.apiUrl || '');
   const [token, setToken] = useState(initialConfig.token || '');
   const [saving, setSaving] = useState(false);
@@ -786,9 +903,9 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           onPress={onClose}
           style={styles.headerButton}
         >
-          <Text style={styles.headerButtonText}>Cancel</Text>
+          <Text style={styles.headerButtonText}>Close</Text>
         </Pressable>
-        <Text style={styles.detailTitle}>API settings</Text>
+        <Text style={styles.detailTitle}>Settings</Text>
         <Pressable
           accessibilityRole="button"
           onPress={save}
@@ -798,6 +915,35 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
         </Pressable>
       </View>
       <View style={styles.settingsContent}>
+        <Text style={styles.contextLabel}>Appearance</Text>
+        <View style={styles.appearanceChoices}>
+          {[
+            ['system', 'System'],
+            ['light', 'Light'],
+            ['dark', 'Dark'],
+          ].map(([value, label]) => (
+            <Pressable
+              key={value}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: themeMode === value }}
+              onPress={() => onThemeChange(value)}
+              style={[
+                styles.appearanceChoice,
+                themeMode === value && styles.appearanceChoiceActive,
+              ]}
+            >
+              <Text style={styles.appearanceChoiceText}>{label}</Text>
+              {themeMode === value ? (
+                <Ionicons
+                  name="checkmark"
+                  size={17}
+                  color={adaptiveColor('#1d1d1f')}
+                />
+              ) : null}
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.contextLabel}>API connection</Text>
         <Text style={styles.contextLabel}>API URL</Text>
         <TextInput
           autoCapitalize="none"
@@ -805,6 +951,7 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           keyboardType="url"
           onChangeText={setApiUrl}
           placeholder="https://api.example.com"
+          placeholderTextColor={adaptiveColor('#8a8a86')}
           style={styles.settingsInput}
           value={apiUrl}
         />
@@ -814,6 +961,7 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           autoCorrect={false}
           onChangeText={setToken}
           placeholder="Paste the server API token"
+          placeholderTextColor={adaptiveColor('#8a8a86')}
           secureTextEntry
           style={styles.settingsInput}
           value={token}
@@ -842,6 +990,7 @@ const EditorScreen = forwardRef(function EditorScreen(
   },
   ref,
 ) {
+  const styles = useThemedStyles(baseStyles);
   const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
@@ -1544,8 +1693,10 @@ const EditorScreen = forwardRef(function EditorScreen(
           onSelectionChange={({ nativeEvent }) =>
             updateSelection(nativeEvent.selection)
           }
-          style={[styles.input, styles.inputDockPadding]}
+          style={[styles.input, { paddingBottom: images.length ? 180 : 88 }]}
         />
+      </KeyboardAvoidingView>
+      <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
         {images.length > 0 && (
           <ScrollView
             horizontal
@@ -1580,8 +1731,6 @@ const EditorScreen = forwardRef(function EditorScreen(
             ))}
           </ScrollView>
         )}
-      </KeyboardAvoidingView>
-      <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
         <View
           style={[
             styles.keyboardDock,
@@ -1679,6 +1828,7 @@ function EditorToolbar({
   onPickImage,
   onRecord,
 }) {
+  const styles = useThemedStyles(baseStyles);
   return (
     <>
       <View style={styles.toolbarGroup}>
@@ -1751,13 +1901,14 @@ function EditorToolbar({
 }
 
 export default function App() {
+  const navigationRef = useNavigationContainerRef();
+  const systemScheme = useColorScheme();
+  const [themeMode, setThemeMode] = useState('system');
+  const effectiveScheme =
+    themeMode === 'system' ? systemScheme || 'light' : themeMode;
+  setActiveScheme(effectiveScheme);
+  const navigationTheme = effectiveScheme === 'dark' ? DarkTheme : DefaultTheme;
   const editorRef = useRef(null);
-  const homeScrollOffsetRef = useRef(0);
-  const homeFiltersRef = useRef({
-    listId: '1',
-    selectedTags: [],
-    platform: 'all',
-  });
   const [screen, setScreen] = useState('home');
   const [editorSession, setEditorSession] = useState(0);
   const [apiConfig, setApiConfig] = useState({ apiUrl: '', token: '' });
@@ -1767,6 +1918,7 @@ export default function App() {
   const [remoteTags, setRemoteTags] = useState([]);
   const [remotePlatforms, setRemotePlatforms] = useState([]);
   const [selectedItemId, setSelectedItemId] = useState(null);
+  const selectedItemRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const handledShareRef = useRef(null);
@@ -1779,6 +1931,22 @@ export default function App() {
     resolvedSharedPayloads,
     sharedPayloads,
   } = useIncomingShareSafe();
+
+  useEffect(() => {
+    AsyncStorage.getItem('appearance-mode')
+      .then((savedMode) => {
+        if (!['system', 'light', 'dark'].includes(savedMode)) return;
+        setThemeMode(savedMode);
+        Appearance.setColorScheme(savedMode === 'system' ? 'auto' : savedMode);
+      })
+      .catch(() => {});
+  }, []);
+
+  const changeTheme = (mode) => {
+    setThemeMode(mode);
+    Appearance.setColorScheme(mode === 'system' ? 'auto' : mode);
+    AsyncStorage.setItem('appearance-mode', mode).catch(() => {});
+  };
 
   useEffect(() => {
     getApiConfig()
@@ -1898,6 +2066,9 @@ export default function App() {
         );
         setSelectedItemId(null);
         setScreen('home');
+        if (navigationRef.isReady() && navigationRef.canGoBack()) {
+          navigationRef.goBack();
+        }
         clearSharedPayloads();
         refreshSharePayloads().catch(() => {});
       })
@@ -1909,6 +2080,7 @@ export default function App() {
     clearSharedPayloads,
     incomingShareError,
     isResolving,
+    navigationRef,
     refreshSharePayloads,
     resolvedSharedPayloads,
     sharedPayloads,
@@ -1968,6 +2140,7 @@ export default function App() {
   }, [items]);
 
   const selectedItem = items.find((item) => item._localId === selectedItemId);
+  if (selectedItem) selectedItemRef.current = selectedItem;
   const tagCounts = new Map();
   const platformCounts = new Map();
   items.forEach((item) => {
@@ -2025,24 +2198,43 @@ export default function App() {
   const moveItem = async (item, listId) => {
     if (String(item.listId || '1') === listId) return;
     replaceItem(await updateSavedItem(item, { listId }));
+    successHaptic();
+  };
+
+  const addItemTag = async (item, tag) => {
+    const tags = item.tags || [];
+    if (tags.some((value) => value.toLowerCase() === tag.toLowerCase()))
+      return item;
+    const updated = await updateSavedItem(item, { tags: [...tags, tag] });
+    replaceItem(updated);
+    successHaptic();
+    return updated;
+  };
+
+  const editItemFromHome = (item) => {
+    selectedItemRef.current = item;
+    setSelectedItemId(item._localId);
+    setEditorSession((current) => current + 1);
+    setScreen('editor');
+  };
+
+  const removeItemFromHome = async (item) => {
+    await deleteSavedItem(item);
+    successHaptic();
+    deleteItem(item._localId);
   };
 
   const handleSaved = (savedItem) => {
     successHaptic();
-    if (selectedItemId === null) {
-      setScreen('home');
-      return;
-    }
-
     replaceItem(savedItem);
-    setScreen('detail');
+    setScreen('home');
   };
 
-  const openItem = (item, filters) => {
+  const openItem = (item, navigation) => {
     impactHaptic();
-    homeFiltersRef.current = filters;
+    selectedItemRef.current = item;
     setSelectedItemId(item._localId);
-    setScreen('detail');
+    navigation.navigate('Detail', { itemId: item._localId });
   };
 
   const addItem = () => {
@@ -2093,115 +2285,132 @@ export default function App() {
   const deleteItem = (id) => {
     setItems((current) => current.filter((item) => item._localId !== id));
     setSelectedItemId(null);
-    setScreen('home');
-  };
-
-  const closeItem = () => {
-    setSelectedItemId(null);
-    setScreen('home');
   };
 
   const closeEditor = () => {
-    setScreen(selectedItem ? 'detail' : 'home');
+    setScreen('home');
   };
 
   return (
     <KeyboardProvider>
       <SafeAreaProvider>
-        {selectedItem ? (
-          <NativePage onBack={closeItem}>
-            {(close) => (
-              <NoteDetailScreen
-                item={selectedItem}
-                onBack={close}
-                onDelete={deleteItem}
-                onEdit={() => {
-                  impactHaptic();
-                  setEditorSession((current) => current + 1);
-                  setScreen('editor');
+        <ThemeContext.Provider value={effectiveScheme}>
+          <NavigationContainer ref={navigationRef} theme={navigationTheme}>
+            <Stack.Navigator
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: adaptiveColor('#f7f7f5') },
+              }}
+            >
+              <Stack.Screen name="Home">
+                {({ navigation }) => (
+                  <HomeScreen
+                    items={items}
+                    lists={lists}
+                    tagOptions={tagOptions}
+                    platformOptions={platformOptions}
+                    loading={loading}
+                    error={error}
+                    onAdd={addItem}
+                    onOpen={(item) => openItem(item, navigation)}
+                    onRefresh={loadItems}
+                    onSettings={() => setScreen('settings')}
+                    onCreateList={createList}
+                    onDeleteList={deleteList}
+                    onMoveItem={moveItem}
+                    onEditItem={editItemFromHome}
+                    onDeleteItem={removeItemFromHome}
+                    onAddItemTag={addItemTag}
+                  />
+                )}
+              </Stack.Screen>
+              <Stack.Screen name="Detail">
+                {({ navigation, route }) => {
+                  const detailItem =
+                    items.find(
+                      (item) => item._localId === route.params?.itemId,
+                    ) || selectedItemRef.current;
+                  return detailItem ? (
+                    <NoteDetailScreen
+                      item={detailItem}
+                      onBack={() => navigation.goBack()}
+                      onDelete={(id) => {
+                        navigation.goBack();
+                        deleteItem(id);
+                      }}
+                      onEdit={() => {
+                        setSelectedItemId(detailItem._localId);
+                        setEditorSession((current) => current + 1);
+                        setScreen('editor');
+                      }}
+                      onRetry={() => retryEnrichment(detailItem)}
+                      onRetryTranscript={() => retryTranscript(detailItem)}
+                      onUpdate={replaceItem}
+                    />
+                  ) : null;
                 }}
-                onRetry={() => retryEnrichment(selectedItem)}
-                onRetryTranscript={() => retryTranscript(selectedItem)}
-                onUpdate={replaceItem}
-              />
-            )}
-          </NativePage>
-        ) : (
-          <HomeScreen
-            items={items}
-            lists={lists}
-            tagOptions={tagOptions}
-            platformOptions={platformOptions}
-            loading={loading}
-            error={error}
-            onAdd={addItem}
-            onOpen={openItem}
-            onRefresh={loadItems}
-            onScrollOffset={(offset) => {
-              homeScrollOffsetRef.current = offset;
-            }}
-            onSettings={() => setScreen('settings')}
-            onCreateList={createList}
-            onDeleteList={deleteList}
-            onMoveItem={moveItem}
-            initialFilters={homeFiltersRef.current}
-            scrollOffset={homeScrollOffsetRef.current}
-          />
-        )}
-        <Modal
-          allowSwipeDismissal={false}
-          animationType="slide"
-          onRequestClose={() => editorRef.current?.requestClose()}
-          presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
-          visible={screen === 'editor'}
-        >
-          <EditorScreen
-            ref={editorRef}
-            key={`${editorSession}:${selectedItem?._localId || 'new'}:${
-              selectedItem && selectedItem.itemType !== 'note'
-                ? 'comment'
-                : 'note'
-            }`}
-            item={selectedItem}
-            lists={lists}
-            items={items}
-            tagOptions={tagOptions}
-            onCreateList={createList}
-            mode={
-              selectedItem && selectedItem.itemType !== 'note'
-                ? 'comment'
-                : 'note'
+              </Stack.Screen>
+            </Stack.Navigator>
+          </NavigationContainer>
+          <Modal
+            allowSwipeDismissal={false}
+            animationType="slide"
+            onRequestClose={() => editorRef.current?.requestClose()}
+            presentationStyle={
+              Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'
             }
-            onClose={closeEditor}
-            onSaved={handleSaved}
-          />
-        </Modal>
-        <Modal
-          animationType="slide"
-          onRequestClose={() => setScreen('home')}
-          presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
-          visible={configLoaded && (screen === 'settings' || !apiConfig.token)}
-        >
-          <SettingsScreen
-            initialConfig={apiConfig}
-            onClose={() => setScreen('home')}
-            onSaved={(config) => {
-              setApiConfig(config);
-              setScreen('home');
-              setLoading(true);
-            }}
-          />
-        </Modal>
+            visible={screen === 'editor'}
+          >
+            <EditorScreen
+              ref={editorRef}
+              key={`${editorSession}:${selectedItem?._localId || 'new'}:${
+                selectedItem && selectedItem.itemType !== 'note'
+                  ? 'comment'
+                  : 'note'
+              }`}
+              item={selectedItem}
+              lists={lists}
+              items={items}
+              tagOptions={tagOptions}
+              onCreateList={createList}
+              mode={
+                selectedItem && selectedItem.itemType !== 'note'
+                  ? 'comment'
+                  : 'note'
+              }
+              onClose={closeEditor}
+              onSaved={handleSaved}
+            />
+          </Modal>
+          <Modal
+            animationType="slide"
+            onRequestClose={() => setScreen('home')}
+            presentationStyle={
+              Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'
+            }
+            visible={
+              configLoaded && (screen === 'settings' || !apiConfig.token)
+            }
+          >
+            <SettingsScreen
+              initialConfig={apiConfig}
+              themeMode={themeMode}
+              onThemeChange={changeTheme}
+              onClose={() => setScreen('home')}
+              onSaved={(config) => {
+                setApiConfig(config);
+                setScreen('home');
+                setLoading(true);
+              }}
+            />
+          </Modal>
+        </ThemeContext.Provider>
       </SafeAreaProvider>
     </KeyboardProvider>
   );
 }
 
-const styles = StyleSheet.create({
-  nativePage: {
-    flex: 1,
-    backgroundColor: adaptiveColor('#f7f7f5'),
-  },
+const baseStyles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: adaptiveColor('#f7f7f5'),
@@ -2216,11 +2425,15 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   homeFilters: { alignItems: 'center', gap: 5, paddingRight: 4 },
-  resetFiltersButton: {
-    width: 28,
-    minHeight: 42,
-    alignItems: 'center',
+  clearFilters: {
+    minHeight: 34,
     justifyContent: 'center',
+    paddingHorizontal: 10,
+  },
+  clearFiltersText: {
+    color: adaptiveColor('#52524f'),
+    fontSize: 13,
+    fontWeight: '600',
   },
   homeSettingsButton: { width: 36 },
   filterChip: {
@@ -2253,17 +2466,64 @@ const styles = StyleSheet.create({
     letterSpacing: -1.1,
   },
   addButton: {
-    width: 38,
-    height: 38,
+    position: 'absolute',
+    right: 20,
+    bottom: 20,
+    width: 58,
+    height: 58,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 19,
+    borderRadius: 29,
     backgroundColor: adaptiveColor('#1d1d1f'),
+    elevation: 4,
+    shadowColor: adaptiveColor('#171717'),
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.17,
+    shadowRadius: 8,
+  },
+  homeFeedback: {
+    position: 'absolute',
+    bottom: 88,
+    alignSelf: 'center',
+    backgroundColor: adaptiveColor('#1d1d1f'),
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  homeFeedbackText: {
+    color: adaptiveColor('#ffffff'),
+    fontSize: 12,
+    fontWeight: '600',
   },
   settingsContent: {
     paddingHorizontal: 22,
     paddingTop: 28,
     gap: 10,
+  },
+  appearanceChoices: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 22,
+  },
+  appearanceChoice: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: adaptiveColor('#cececa'),
+    borderRadius: 10,
+    backgroundColor: adaptiveColor('#ffffff'),
+  },
+  appearanceChoiceActive: {
+    borderColor: adaptiveColor('#1d1d1f'),
+  },
+  appearanceChoiceText: {
+    color: adaptiveColor('#1d1d1f'),
+    fontSize: 13,
+    fontWeight: '600',
   },
   settingsInput: {
     minHeight: 48,
@@ -2287,7 +2547,7 @@ const styles = StyleSheet.create({
   },
   list: {
     paddingHorizontal: 20,
-    paddingBottom: 32,
+    paddingBottom: 110,
   },
   emptyList: {
     flexGrow: 1,
@@ -2305,12 +2565,10 @@ const styles = StyleSheet.create({
     paddingRight: 32,
   },
   previewMark: {
-    width: 23,
-    height: 23,
-    borderRadius: 6,
+    width: 20,
+    height: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: adaptiveColor('#e9e9e6'),
   },
   previewSource: {
     flex: 1,
@@ -2611,13 +2869,12 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     paddingBottom: 30,
   },
-  inputDockPadding: {
-    paddingBottom: 88,
-  },
   imagePreviewRow: {
     flexGrow: 0,
+    maxHeight: 90,
     paddingHorizontal: 18,
-    paddingBottom: 8,
+    paddingVertical: 9,
+    backgroundColor: adaptiveColor('#f0f0ee'),
   },
   imagePreviewItem: {
     marginRight: 10,

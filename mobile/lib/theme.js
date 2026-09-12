@@ -1,4 +1,5 @@
-import { DynamicColorIOS, Platform } from 'react-native';
+import { createContext, useContext, useMemo } from 'react';
+import { DynamicColorIOS, Platform, StyleSheet } from 'react-native';
 
 // iOS resolves these colors when the device appearance changes, including while
 // the app is open. Android and web retain the existing light appearance.
@@ -30,6 +31,10 @@ const DARK_COLORS = {
   '#cececa': '#44433f',
   '#d1d1cd': '#464540',
   '#d64545': '#ed6e6e',
+  '#e5e5e1': '#383733',
+  '#ecece9': '#302f2c',
+  '#ebebe8': '#34332f',
+  '#343432': '#dad9d4',
   '#d6d6d2': '#383733',
   '#d97706': '#eda02f',
   '#d9d9d6': '#363531',
@@ -46,8 +51,42 @@ const DARK_COLORS = {
   '#ffffff': '#20201e',
 };
 
+export const ThemeContext = createContext('light');
+let activeScheme = 'light';
+
+export function useThemedStyles(baseStyles) {
+  const scheme = useContext(ThemeContext);
+  return useMemo(() => {
+    activeScheme = scheme;
+    if (Platform.OS === 'ios' || scheme !== 'dark') return baseStyles;
+    return StyleSheet.create(
+      Object.fromEntries(
+        Object.entries(baseStyles).map(([name, style]) => [
+          name,
+          Object.fromEntries(
+            Object.entries(StyleSheet.flatten(style)).map(
+              ([property, value]) => [
+                property,
+                /color$/i.test(property) && typeof value === 'string'
+                  ? DARK_COLORS[value] || value
+                  : value,
+              ],
+            ),
+          ),
+        ]),
+      ),
+    );
+  }, [baseStyles, scheme]);
+}
+
+export function setActiveScheme(scheme) {
+  activeScheme = scheme;
+}
+
 export function adaptiveColor(light) {
   return Platform.OS === 'ios'
     ? DynamicColorIOS({ light, dark: DARK_COLORS[light] })
-    : light;
+    : activeScheme === 'dark'
+      ? DARK_COLORS[light] || light
+      : light;
 }
