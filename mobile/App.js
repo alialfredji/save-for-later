@@ -538,7 +538,10 @@ function HomeScreen({
   const [platform, setPlatform] = useState('all');
   const [picker, setPicker] = useState(null);
   const [movingItem, setMovingItem] = useState(null);
+  const filterScrollRef = useRef(null);
   const listName = lists.find((list) => list.id === listId)?.name || 'Inbox';
+  const hasActiveFilters =
+    listId !== '1' || selectedTags.length > 0 || platform !== 'all';
   const visibleItems = items.filter(
     (item) =>
       (listId === 'all' || String(item.listId || '1') === listId) &&
@@ -564,6 +567,7 @@ function HomeScreen({
     >
       <View style={styles.homeHeader}>
         <ScrollView
+          ref={filterScrollRef}
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.homeFilters}
@@ -609,6 +613,27 @@ function HomeScreen({
           </Pressable>
         </ScrollView>
         <View style={styles.detailActions}>
+          {hasActiveFilters ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset filters to Inbox"
+              accessibilityHint="Clears list, tag, and platform filters"
+              hitSlop={8}
+              onPress={() => {
+                selectionHaptic();
+                setListId('1');
+                setSelectedTags([]);
+                setPlatform('all');
+                filterScrollRef.current?.scrollTo({ x: 0, animated: true });
+              }}
+              style={({ pressed }) => [
+                styles.resetFiltersButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Ionicons color="#777773" name="close-circle-outline" size={22} />
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="API settings"
@@ -616,6 +641,7 @@ function HomeScreen({
             onPress={onSettings}
             style={({ pressed }) => [
               styles.detailIconButton,
+              styles.homeSettingsButton,
               pressed && styles.buttonPressed,
             ]}
           >
@@ -2835,24 +2861,31 @@ const styles = StyleSheet.create({
   homeHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 20,
-    paddingRight: 13,
+    paddingLeft: 14,
+    paddingRight: 10,
     paddingTop: 12,
     paddingBottom: 11,
-    gap: 5,
+    gap: 4,
   },
-  homeFilters: { alignItems: 'center', gap: 7, paddingRight: 8 },
+  homeFilters: { alignItems: 'center', gap: 5, paddingRight: 4 },
+  resetFiltersButton: {
+    width: 28,
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  homeSettingsButton: { width: 36 },
   filterChip: {
     minHeight: 34,
     maxWidth: 145,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#d6d6d2',
     borderRadius: 8,
     backgroundColor: '#ffffff',
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
   },
   listFilterChip: { maxWidth: 95 },
   filterChipActive: { borderColor: '#92928c', backgroundColor: '#eeeee9' },
@@ -2869,11 +2902,11 @@ const styles = StyleSheet.create({
     letterSpacing: -1.1,
   },
   addButton: {
-    width: 42,
-    height: 42,
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 21,
+    borderRadius: 19,
     backgroundColor: '#1d1d1f',
   },
   settingsContent: {
