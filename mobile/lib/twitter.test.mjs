@@ -10,6 +10,7 @@ import {
   runCaptureEnrichment,
   retryCapturePayload,
 } from './capture/pipeline.mjs';
+import { normalizeSavedItem } from './saved-item.mjs';
 
 const url = 'https://twitter.com/creator/status/123?s=20';
 const post = {
@@ -405,4 +406,31 @@ test('unavailable posts persist failed enrichment without losing receipt', async
   );
   assert.equal(saved.payload.jobs.enrichment.state, 'failed');
   assert.equal(saved.payload.capture.submitted_url, url);
+});
+
+test('tombstoned X posts retain public error JSON for inspection', async () => {
+  const item = normalizeSavedItem({ payload: buildManualCapture(url) });
+  let saved = item;
+  await assert.rejects(
+    runCaptureEnrichment(
+      item,
+      async (current, patch) => (saved = { ...current, ...patch }),
+      {
+        fetch: async (input) =>
+          String(input).includes('fxtwitter')
+            ? Response.json(
+                { code: 404, message: 'NOT_FOUND', tweet: null },
+                { status: 404 },
+              )
+            : Response.json({ __typename: 'TweetTombstone' }),
+      },
+    ),
+    /unavailable/,
+  );
+  assert.equal(saved.processStatus, 'failed');
+  assert.equal(
+    saved._rawExtraction.data.sources.publicSyndication.__typename,
+    'TweetTombstone',
+  );
+  assert.equal(saved._rawExtraction.data.sources.fxtwitterPublicApi.code, 404);
 });

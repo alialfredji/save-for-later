@@ -13,3 +13,5 @@ The snapshot is selected parsed public JSON, not the full page HTML. Credential,
 5. With your API bearer token, call `GET /v1/saved-items/{id}/raw-extractions`. Confirm the response has a row with the same platform and `data.sources`, while `GET /v1/saved-items` exposes only the normalized item. Re-enrich a saved item and confirm a second row appears; retrying the same queued write should leave the row count unchanged.
 
 `api/test/fixtures/raw-extractions.json` contains small, synthetic examples of the provider JSON shapes for all six platforms. The live smoke test verifies current public responses. No UI changed, so there are no screenshots for this data-storage change.
+
+See `docs/raw-extractions-live-run-2026-09-12.md` for the full documented-link run against Docker Postgres and inspection queries.

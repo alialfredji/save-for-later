@@ -284,6 +284,16 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
     } catch (error) {
       await updateItem(runningItem, {
         processStatus: 'failed',
+        _rawExtraction: error.rawSources
+          ? rawExtractionFromResult(
+              {
+                identity: runningItem._capture.identity,
+                rawSources: error.rawSources,
+                extractor: error.extractor,
+              },
+              runningItem.sourceUrl || runningItem._capture.sourceUrl,
+            )
+          : undefined,
         payload: {
           ...runningItem.payload,
           processing: {
