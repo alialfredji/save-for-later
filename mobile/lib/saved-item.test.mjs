@@ -7,7 +7,9 @@ import {
   canonicalPayloadFromExtraction,
   normalizeSavedItem,
   validateSavedItem,
+  writableSavedItem,
 } from './saved-item.mjs';
+import { rawExtractionFromResult } from './capture/raw-extraction.mjs';
 
 test('normalizes a social capture at the adapter boundary', () => {
   const item = normalizeSavedItem({
@@ -66,4 +68,43 @@ test('client validation enforces canonical collection limits', () => {
     },
   });
   assert.deepEqual(validateSavedItem(item), ['too many comments']);
+});
+
+test('publishes a sanitized raw snapshot beside the canonical payload', () => {
+  const sourceUrl = 'https://x.com/a/status/12';
+  const result = {
+    identity: { platform: 'twitter' },
+    content: { body: 'Public text' },
+    rawSources: {
+      publicSyndication: {
+        text: 'Public text',
+        access_token: 'secret-value',
+        mediaUrl: 'https://cdn.example.com/image?token=secret-value',
+      },
+    },
+    extractor: { version: 'twitter-v1' },
+  };
+  const item = writableSavedItem({
+    itemType: 'social',
+    platform: 'twitter',
+    sourceUrl,
+    processStatus: 'complete',
+    annotation: '',
+    tags: [],
+    payload: canonicalPayloadFromExtraction(result),
+    _rawExtraction: rawExtractionFromResult(result, sourceUrl),
+  });
+  assert.equal(item.payload.content.text, 'Public text');
+  assert.equal(
+    item.rawExtraction.data.sources.publicSyndication.text,
+    'Public text',
+  );
+  assert.equal(
+    JSON.stringify(item.rawExtraction).includes('secret-value'),
+    false,
+  );
+  assert.equal(
+    JSON.stringify(item.payload).includes('publicSyndication'),
+    false,
+  );
 });

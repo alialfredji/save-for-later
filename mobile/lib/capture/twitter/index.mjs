@@ -607,6 +607,7 @@ export async function enrichTwitterUrl(value, options = {}) {
     const user = data.user;
     return {
       identity,
+      rawSources: { fxtwitterPublicProfile: data },
       resolvedUrl: identity.canonicalUrl,
       content: {
         title: text(user.name),
@@ -659,6 +660,7 @@ export async function enrichTwitterUrl(value, options = {}) {
   await enrichLinks(result, options);
   return {
     ...result,
+    rawSources: { publicSyndication: official, fxtwitterPublicApi: fallback },
     warnings,
     extractor: {
       version: VERSION,
