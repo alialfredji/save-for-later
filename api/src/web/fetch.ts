@@ -11,6 +11,11 @@ export class WebIssue extends Error {
 export type WebResponse = { finalUrl: string; contentType: string; body: Buffer; status: number; bytes: number };
 export type WebFetchOptions = { maxBytes?: number; timeoutMs?: number; maxRedirects?: number; lookup?: typeof dns.lookup };
 
+function discardBody(body: { on: (event: 'error', listener: () => void) => unknown; destroy: () => void }) {
+  body.on('error', () => undefined);
+  body.destroy();
+}
+
 export async function validateWebUrl(value: string, lookup: typeof dns.lookup = dns.lookup) {
   let url: URL;
   try { url = new URL(value); } catch { throw new WebIssue('INVALID_URL', 'The link is not a valid URL', false); }
@@ -49,21 +54,28 @@ export async function fetchWebLink(sourceUrl: string, options: WebFetchOptions =
       });
       if (response.statusCode >= 300 && response.statusCode < 400) {
         const location = response.headers.location;
-        response.body.destroy();
+        discardBody(response.body);
         if (typeof location !== 'string') throw new WebIssue('REDIRECT_LIMIT', 'Redirect has no location', false);
         if (hop === maxRedirects) throw new WebIssue('REDIRECT_LIMIT', 'The link redirects too many times', false);
         try { current = new URL(location, url).href; }
         catch { throw new WebIssue('INVALID_URL', 'Redirect target is invalid', false); }
         continue;
       }
-      if (response.statusCode === 404) throw new WebIssue('HTTP_404', 'The page was not found', false);
-      if (response.statusCode === 401 || response.statusCode === 403) throw new WebIssue('HTTP_BLOCKED', 'The page requires access or blocked the request', false);
-      if (response.statusCode < 200 || response.statusCode >= 300) throw new WebIssue('FETCH_UNAVAILABLE', `The page returned HTTP ${response.statusCode}`, response.statusCode >= 500 || response.statusCode === 429);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        discardBody(response.body);
+        if (response.statusCode === 404) throw new WebIssue('HTTP_404', 'The page was not found', false);
+        if (response.statusCode === 401 || response.statusCode === 403) throw new WebIssue('HTTP_BLOCKED', 'The page requires access or blocked the request', false);
+        throw new WebIssue('FETCH_UNAVAILABLE', `The page returned HTTP ${response.statusCode}`, response.statusCode >= 500 || response.statusCode === 429);
+      }
       if (response.headers['content-encoding'] && response.headers['content-encoding'] !== 'identity') {
+        discardBody(response.body);
         throw new WebIssue('CONTENT_TYPE_UNSUPPORTED', 'Compressed pages are not supported', false);
       }
       const declared = Number(response.headers['content-length'] || 0);
-      if (declared > maxBytes) throw new WebIssue('RESPONSE_TOO_LARGE', 'The page exceeds the size limit', false);
+      if (declared > maxBytes) {
+        discardBody(response.body);
+        throw new WebIssue('RESPONSE_TOO_LARGE', 'The page exceeds the size limit', false);
+      }
       const chunks: Buffer[] = [];
       let bytes = 0;
       for await (const chunk of response.body) {
