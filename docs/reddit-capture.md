@@ -7,8 +7,13 @@ server resolves the stable post ID and reads the public Atom feed for the post.
 When Reddit serves the feed, capture includes the title, post body, author,
 preview image, outbound link, and available comments. The feed does not promise
 all comments, reply relationships, full gallery media, or a playable native
-video, so capture is marked `partial`. If Reddit blocks or rate-limits the feed,
-the server falls back to the public oEmbed title and author preview. That
+video, so capture is marked `partial`. Reddit currently returns a very small
+public-feed request allowance. The server serializes feed requests, waits for
+Reddit's `x-ratelimit-reset` window, retries a throttled request, and reuses a
+recent successful feed capture for duplicate links. A burst may therefore show
+several items as `processing` for a few minutes. If Reddit still blocks or
+rate-limits the feed after the bounded retries, the server falls back to the
+public oEmbed title and author preview with a specific retryable issue. That
 fallback is also marked `partial` and has no body, media, or comments. If
 approved Data API access is enabled,
 the same route returns canonical root content, ordered images, outbound links,
@@ -53,7 +58,9 @@ the four URLs in `docs/links.md`. The script prints IDs, status, media order,
 comment counts, truncation, and issue codes, without printing post/comment text
 or credentials. With the switch off, a successful feed response reports
 `REDDIT_FEED_THREAD_PARTIAL` with body, available image/link, and comments.
-When the feed is unavailable, `REDDIT_PREVIEW_ONLY` means title/author only.
+When the feed is unavailable, `REDDIT_FEED_UNAVAILABLE` or
+`REDDIT_FEED_RATE_LIMITED` means title/author only; use **Retry missing
+context** later.
 Deterministic API and mobile tests use mocked HTTP and do not call Reddit.
 
 ## Isolated Expo Web test stack
@@ -82,8 +89,10 @@ not the actual token. Do not publish this proxy or bind it to a public network.
 
 The four examples in `docs/links.md` can be pasted with **Add new**. Each saves
 immediately to this stack's PostgreSQL database, then gets a partial public
-feed capture when available. If Reddit cannot provide the feed, the app uses
-the title/author preview; if that also fails, the receipt remains retryable.
+feed capture when available. Multiple submissions queue behind Reddit's feed
+rate limit, so leave the browser open while items show `processing`. If Reddit
+cannot provide the feed after retries, the app uses the title/author preview
+and explains the reason; if that also fails, the receipt remains retryable.
 Once approved Data API access and credentials are present, set
 `REDDIT_ENABLED=true`, restart the API container, and use **Retry missing
 context** on existing items for a fuller media and comment tree. Expo Web

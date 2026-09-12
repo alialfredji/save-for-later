@@ -9,6 +9,9 @@ const HOSTS = new Set(['reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.re
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const MAX_MORE_REQUESTS = 50;
 const MAX_REDIRECTS = 5;
+const MAX_FEED_ATTEMPTS = 4;
+const FEED_CACHE_MS = 5 * 60_000;
+const MAX_FEED_CACHE_ITEMS = 32;
 
 function allowedUrl(value: string): URL {
   let url: URL;
@@ -77,6 +80,67 @@ export type RedditConfig = { enabled: boolean; clientId?: string; clientSecret?:
 export function createRedditClient(config: RedditConfig, fetcher: typeof fetch = pinnedFetch) {
   let token: { value: string; expiresAt: number } | undefined;
   const agent = config.userAgent || 'save-for-later/1.0';
+  type PublicResult = ReturnType<typeof normalizeRedditFeed> | ReturnType<typeof normalizeRedditOEmbed>;
+  const feedCache = new Map<string, { expiresAt: number; result: ReturnType<typeof normalizeRedditFeed> }>();
+  const feedInFlight = new Map<string, Promise<PublicResult>>();
+  let feedQueue: Promise<void> = Promise.resolve();
+  let feedNextAt = 0;
+
+  async function waitForFeedWindow() {
+    const delay = feedNextAt - Date.now();
+    if (delay > 0) await new Promise((done) => setTimeout(done, delay));
+  }
+
+  function noteFeedLimit(response: Response, attempt: number) {
+    const remaining = Number(response.headers.get('x-ratelimit-remaining'));
+    const reset = Number(response.headers.get('x-ratelimit-reset'));
+    if ((response.status === 429 || (Number.isFinite(remaining) && remaining <= 0)) &&
+        Number.isFinite(reset) && reset > 0) {
+      feedNextAt = Math.max(feedNextAt, Date.now() + Math.min(reset * 1000 + 1500, 61_500));
+    } else if (response.status === 429) {
+      feedNextAt = Math.max(feedNextAt, Date.now() + (attempt + 1) * 250);
+    }
+  }
+
+  async function publicCapture(id: string): Promise<PublicResult> {
+    const identity = { platform: 'reddit' as const, objectType: 'post' as const,
+      platformItemId: id, sourceUrl: `https://www.reddit.com/comments/${id}/`,
+      canonicalUrl: `https://www.reddit.com/comments/${id}/` };
+    let feedIssue = 'REDDIT_FEED_UNAVAILABLE';
+    for (let attempt = 0; attempt < MAX_FEED_ATTEMPTS; attempt += 1) {
+      await waitForFeedWindow();
+      let feed: Response;
+      try {
+        feed = await fetcher(`https://www.reddit.com/r/all/comments/${id}/.rss?limit=100`, {
+          signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': agent, Accept: 'application/atom+xml' },
+        });
+      } catch { break; }
+      noteFeedLimit(feed, attempt);
+      if (feed.status === 429) {
+        feedIssue = 'REDDIT_FEED_RATE_LIMITED';
+        continue;
+      }
+      if (feed.ok && /(?:atom\+xml|application\/xml|text\/xml)/i.test(feed.headers.get('content-type') || '')) {
+        try {
+          const body = await feed.text();
+          if (Buffer.byteLength(body) <= MAX_RESPONSE_BYTES) {
+            const result = normalizeRedditFeed(identity, body);
+            feedCache.set(id, { result, expiresAt: Date.now() + FEED_CACHE_MS });
+            if (feedCache.size > MAX_FEED_CACHE_ITEMS) feedCache.delete(feedCache.keys().next().value!);
+            return result;
+          }
+        } catch { /* The public feed may be malformed; keep the preview fallback. */ }
+      }
+      break;
+    }
+    const permalink = `https://www.reddit.com/r/all/comments/${id}/`;
+    const url = `https://www.reddit.com/oembed?url=${encodeURIComponent(permalink)}`;
+    const response = await fetcher(url, { signal: AbortSignal.timeout(10_000),
+      headers: { 'User-Agent': agent } });
+    if (response.status === 429) throw new ApiError(503, 'REDDIT_RATE_LIMITED', 'Reddit temporarily rate-limited capture; retry later');
+    if (!response.ok) throw new ApiError(502, 'REDDIT_POST_UNAVAILABLE', 'Reddit public preview is unavailable');
+    return normalizeRedditOEmbed(identity, await readJson(response), undefined, feedIssue);
+  }
 
   async function resolve(sourceUrl: string) {
     let current = allowedUrl(sourceUrl);
@@ -143,23 +207,19 @@ export function createRedditClient(config: RedditConfig, fetcher: typeof fetch =
   async function capture(sourceUrl: string) {
     const id = await resolve(sourceUrl);
     if (!config.enabled) {
-      const identity = { platform: 'reddit' as const, objectType: 'post' as const,
-        platformItemId: id, sourceUrl, canonicalUrl: `https://www.reddit.com/comments/${id}/` };
-      try {
-        const feed = await fetcher(`https://www.reddit.com/r/all/comments/${id}/.rss?limit=100`, {
-          signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': agent, Accept: 'application/atom+xml' },
-        });
-        if (feed.ok && /(?:atom\+xml|application\/xml|text\/xml)/i.test(feed.headers.get('content-type') || '')) {
-          const body = await feed.text();
-          if (Buffer.byteLength(body) <= MAX_RESPONSE_BYTES) return normalizeRedditFeed(identity, body);
-        }
-      } catch { /* Public feeds are best effort; oEmbed remains the fallback. */ }
-      const permalink = `https://www.reddit.com/r/all/comments/${id}/`;
-      const url = `https://www.reddit.com/oembed?url=${encodeURIComponent(permalink)}`;
-      const response = await fetcher(url, { signal: AbortSignal.timeout(10_000),
-        headers: { 'User-Agent': agent } });
-      if (!response.ok) throw new ApiError(502, 'REDDIT_POST_UNAVAILABLE', 'Reddit public preview is unavailable');
-      return normalizeRedditOEmbed(identity, await readJson(response));
+      const cached = feedCache.get(id);
+      if (cached && cached.expiresAt > Date.now())
+        return { ...cached.result, identity: { ...cached.result.identity, sourceUrl } };
+      if (cached) feedCache.delete(id);
+      let pending = feedInFlight.get(id);
+      if (!pending) {
+        pending = feedQueue.then(() => publicCapture(id));
+        feedQueue = pending.then(() => undefined, () => undefined);
+        feedInFlight.set(id, pending);
+        void pending.finally(() => feedInFlight.delete(id)).catch(() => undefined);
+      }
+      const result = await pending;
+      return { ...result, identity: { ...result.identity, sourceUrl } };
     }
     const listings = await api(`/comments/${id}.json?raw_json=1&limit=500&depth=32`);
     const expanded: Thing[] = [];

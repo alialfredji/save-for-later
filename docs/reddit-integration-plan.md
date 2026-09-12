@@ -13,6 +13,13 @@ the old `/.json` route returns 403. oEmbed remains the title/author fallback
 when the feed is unavailable. The outcome below remains the target for approved
 Data API access rather than a claim about the public-feed result.
 
+Follow-up live testing found that concurrent feed requests intermittently
+returned HTTP 429 with `x-ratelimit-remaining: 0` and a roughly one-minute
+reset, even for the same public post. The server now serializes and paces feed
+requests, retries that response, and reuses a recent successful capture for
+duplicate links. Bursts may remain in `processing` for several minutes; the
+approved Data API remains the route to substantially higher-throughput capture.
+
 ## 1. Outcome
 
 Add Reddit as a first-class `social` platform without recreating the legacy

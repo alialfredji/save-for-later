@@ -86,7 +86,7 @@ test('normalizes an Atom feed post body, preview image, outbound video, and comm
   assert.equal(result.processStatus, 'partial');
 });
 
-test('uses a partial public preview without OAuth and rejects off-domain redirects', async () => {
+test('explains a rate-limited public preview and rejects off-domain redirects', async () => {
   const disabled = createRedditClient({ enabled: false }, async (url) => {
     if (String(url).includes('/.rss')) return new Response(null, { status: 429 });
     assert.match(String(url), /\/oembed\?url=/);
@@ -96,13 +96,76 @@ test('uses a partial public preview without OAuth and rejects off-domain redirec
   assert.equal(preview.processStatus, 'partial');
   assert.equal(preview.payload.content?.text, 'Public title');
   assert.equal(preview.payload.author?.handle, 'u/testauthor');
-  assert.equal(preview.payload.processing?.issues[0]?.code, 'REDDIT_PREVIEW_ONLY');
+  assert.equal(preview.payload.processing?.issues[0]?.code, 'REDDIT_FEED_RATE_LIMITED');
   assert.equal(preview.payload.media, undefined);
   assert.equal(preview.payload.comments, undefined);
   const client = createRedditClient({ enabled: true, clientId: 'id', clientSecret: 'secret', userAgent: 'test-app/1' }, async () =>
     new Response(null, { status: 302, headers: { location: 'https://evil.test/comments/abc123' } }));
   await assert.rejects(() => client.resolve('https://user:pass@reddit.com/comments/abc123'), { code: 'REDDIT_URL_INVALID' });
   await assert.rejects(() => client.resolve('https://www.reddit.com/r/example/s/SHAREtoken'), { code: 'REDDIT_URL_INVALID' });
+});
+
+test('shares one feed request between duplicate posts and serializes distinct posts', async () => {
+  let feedCalls = 0;
+  let active = 0;
+  let peak = 0;
+  const client = createRedditClient({ enabled: false }, async (url) => {
+    const id = String(url).match(/\/comments\/(\w+)\//)?.[1];
+    assert.ok(id);
+    active += 1;
+    peak = Math.max(peak, active);
+    feedCalls += 1;
+    await new Promise((done) => setTimeout(done, 20));
+    active -= 1;
+    const xml = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_${id}</id><title>Post ${id}</title>` +
+      '<content type="html">&lt;div class="md"&gt;&lt;p&gt;Body&lt;/p&gt;&lt;/div&gt;</content></entry></feed>';
+    return new Response(xml, { headers: { 'content-type': 'application/atom+xml' } });
+  });
+  const duplicateUrl = 'https://www.reddit.com/r/example/comments/abc123/title/';
+  const [first, duplicate, other] = await Promise.all([
+    client.capture(identity.sourceUrl), client.capture(duplicateUrl),
+    client.capture('https://redd.it/def456'),
+  ]);
+  assert.equal(feedCalls, 2);
+  assert.equal(peak, 1);
+  assert.equal(first.identity.sourceUrl, identity.sourceUrl);
+  assert.equal(duplicate.identity.sourceUrl, duplicateUrl);
+  assert.equal(other.identity.platformItemId, 'def456');
+  await client.capture(duplicateUrl);
+  assert.equal(feedCalls, 2);
+});
+
+test('paces distinct feed requests using Reddit rate-limit reset headers', async () => {
+  const started: number[] = [];
+  const client = createRedditClient({ enabled: false }, async (url) => {
+    started.push(Date.now());
+    const id = String(url).match(/\/comments\/(\w+)\//)?.[1];
+    return new Response(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_${id}</id>` +
+      `<title>Post ${id}</title></entry></feed>`, { headers: {
+      'content-type': 'application/atom+xml', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '0.001',
+    } });
+  });
+  await Promise.all([client.capture('https://redd.it/abc123'), client.capture('https://redd.it/def456')]);
+  assert.equal(started.length, 2);
+  assert.ok(started[1]! - started[0]! >= 1400);
+});
+
+test('retries a throttled feed before falling back to a preview', async () => {
+  let feedCalls = 0;
+  const client = createRedditClient({ enabled: false }, async (url) => {
+    if (String(url).includes('/.rss')) {
+      feedCalls += 1;
+      if (feedCalls === 1) return new Response(null, { status: 429 });
+      return new Response('<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_abc123</id>' +
+        '<title>Recovered post</title><content type="html">&lt;div class="md"&gt;Body&lt;/div&gt;</content>' +
+        '</entry></feed>', { headers: { 'content-type': 'application/atom+xml' } });
+    }
+    throw new Error('oEmbed should not be needed');
+  });
+  const result = await client.capture(identity.sourceUrl);
+  assert.equal(feedCalls, 2);
+  assert.equal(result.payload.content?.text, 'Recovered post\n\nBody');
+  assert.equal(result.payload.processing?.issues[0]?.code, 'REDDIT_FEED_THREAD_PARTIAL');
 });
 
 test('caches OAuth and returns a canonical capture through mocked HTTP', async () => {
@@ -137,5 +200,29 @@ test('capture route requires bearer auth and returns a partial preview without O
     assert.equal(preview.statusCode, 200);
     assert.equal(preview.json().processStatus, 'partial');
     assert.equal(preview.json().payload.content.text, 'Public title');
+  } finally { await app.close(); }
+});
+
+test('accepts a burst of eight distinct Reddit links through the capture route', async () => {
+  const app = await buildApp({
+    config: { host: '127.0.0.1', port: 3000, databaseUrl: 'postgresql://unused/unused',
+      apiToken: 'a'.repeat(32), mediaRoot: '/tmp', maxImageBytes: 1024,
+      mediaDownloadConcurrency: 1, reddit: { enabled: false } },
+    db: {} as Database, logger: false,
+    fetcher: async (url) => {
+      const id = String(url).match(/\/comments\/(\w+)\//)?.[1];
+      if (!id) throw new Error('Unexpected URL');
+      return new Response(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>t3_${id}</id>` +
+        `<title>Post ${id}</title><content type="html">&lt;p&gt;Body&lt;/p&gt;</content></entry></feed>`,
+      { headers: { 'content-type': 'application/atom+xml' } });
+    },
+  });
+  try {
+    const replies = await Promise.all(Array.from({ length: 8 }, (_, index) => app.inject({
+      method: 'POST', url: '/v1/reddit/capture',
+      headers: { authorization: `Bearer ${'a'.repeat(32)}` },
+      payload: { sourceUrl: `https://redd.it/abc12${index}` },
+    })));
+    assert.deepEqual(replies.map((reply) => reply.statusCode), Array(8).fill(200));
   } finally { await app.close(); }
 });

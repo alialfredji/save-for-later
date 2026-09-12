@@ -72,7 +72,7 @@ function commentAuthor(data: Record<string, any>) {
 }
 
 export function normalizeRedditOEmbed(identity: Identity, value: unknown,
-  capturedAt = new Date().toISOString()) {
+  capturedAt = new Date().toISOString(), feedIssue = 'REDDIT_PREVIEW_ONLY') {
   const embed = value && typeof value === 'object' ? value as Record<string, unknown> : {};
   const title = decode(embed.title);
   if (string(embed.provider_name)?.toLowerCase() !== 'reddit' || !title)
@@ -83,8 +83,10 @@ export function normalizeRedditOEmbed(identity: Identity, value: unknown,
     content: { text: title },
     ...(name ? { author: commentAuthor({ author: name }) } : {}),
     processing: { processorVersion: 1, attempts: 1, lastAttemptAt: capturedAt,
-      issues: [{ stage: 'extraction', code: 'REDDIT_PREVIEW_ONLY',
-        message: 'Public preview has a title and author only; post body, media, and comments are unavailable.',
+      issues: [{ stage: 'extraction', code: feedIssue,
+        message: feedIssue === 'REDDIT_FEED_RATE_LIMITED'
+          ? 'Reddit rate-limited the public feed. Only a title and author were available; retry missing context later.'
+          : 'The public feed was unavailable. Only a title and author were available; retry missing context later.',
         retryable: true }] },
   });
   return { identity, payload, processStatus: 'partial' as const };
