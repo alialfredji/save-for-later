@@ -238,14 +238,23 @@ export function extractLinkedInPage(html, identity) {
     json(documentTag?.['data-native-document-config'])?.doc || null;
   for (const page of document?.coverPages || [])
     add('image', page.config?.src, { role: 'document_preview' });
-  const statistics = Object.fromEntries(
-    list(root.interactionStatistic).map((s) => [
-      String(s.interactionType || '')
-        .split('/')
-        .at(-1),
-      s.userInteractionCount,
-    ]),
-  );
+  const actionCount = (statistics, action) => {
+    const entry = list(statistics).find(
+      (item) =>
+        String(item?.interactionType || '')
+          .split('/')
+          .at(-1) === action,
+    );
+    if (entry?.userInteractionCount == null) return undefined;
+    const value = Number(entry?.userInteractionCount);
+    return entry && Number.isSafeInteger(value) && value >= 0
+      ? value
+      : undefined;
+  };
+  const statistics = {
+    likes: actionCount(root.interactionStatistic, 'LikeAction'),
+    comments: actionCount(root.interactionStatistic, 'CommentAction'),
+  };
   const relations = list(root.comment)
     .slice(0, 50)
     .map((comment) => ({
@@ -256,7 +265,7 @@ export function extractLinkedInPage(html, identity) {
         author: (comment.author || comment.creator)?.name || '',
         publishedAt: comment.datePublished,
       },
-      statistics: comment.interactionStatistic,
+      likes: actionCount(comment.interactionStatistic, 'LikeAction'),
     }));
   for (const match of body.matchAll(/https?:\/\/[^\s<>]+/g)) {
     try {
@@ -277,11 +286,16 @@ export function extractLinkedInPage(html, identity) {
       publishedAt: root.datePublished || root.uploadDate || null,
       modifiedAt: root.dateModified || null,
       stats: statistics,
+      followers: actionCount(author.interactionStatistic, 'FollowAction'),
       keywords: root.keywords || null,
       raw: publicSource({ metadata, structured, document }),
     },
     media,
     relations,
+    comments: {
+      items: relations.filter((entry) => entry.type === 'comment'),
+      reportedCount: statistics.comments ?? root.commentCount,
+    },
     transcript: root.transcript
       ? {
           state: 'complete',

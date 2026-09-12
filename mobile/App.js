@@ -80,6 +80,7 @@ import {
 import {
   authenticatedFileSource,
   checkApiConnection,
+  fetchPublicCapture,
   getApiConfig,
   saveApiConfig,
   transcribeAudio,
@@ -492,10 +493,12 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
   const [apiUrl, setApiUrl] = useState(initialConfig.apiUrl || '');
   const [token, setToken] = useState(initialConfig.token || '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
+    setError('');
     try {
       if (!(await checkApiConnection({ apiUrl, token: token.trim() }))) {
         throw new Error('The API URL or access token was rejected.');
@@ -503,7 +506,8 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
       const config = await saveApiConfig({ apiUrl, token });
       onSaved(config);
     } catch (saveError) {
-      Alert.alert('Could not connect', saveError.message);
+      if (Platform.OS === 'web') setError(saveError.message);
+      else Alert.alert('Could not connect', saveError.message);
     } finally {
       setSaving(false);
     }
@@ -554,9 +558,10 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
         />
         <Text style={styles.emptyBody}>
           {Platform.OS === 'web'
-            ? 'The token stays in this browser tab until you reload it.'
+            ? 'For this web session, the token is kept only in memory and is cleared when the page reloads.'
             : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
+        {error ? <Text style={styles.emptyBody}>{error}</Text> : null}
       </View>
     </SafeAreaView>
   );
@@ -571,6 +576,14 @@ function CapturedContext({ item, onRetryTranscript }) {
     .filter(({ transcript }) => transcript?.text);
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
+  const articles = payload.articles || [];
+  const engagement = Object.entries(payload.engagement || {})
+    .filter(([key, value]) => key !== 'capturedAt' && value != null)
+    .map(
+      ([key, value]) =>
+        `${key[0].toUpperCase()}${key.slice(1)}: ${value.toLocaleString()}`,
+    );
+  const followers = payload.author?.followers;
   const videoTranscript = payload.transcript;
 
   if (
@@ -578,6 +591,9 @@ function CapturedContext({ item, onRetryTranscript }) {
     transcripts.length === 0 &&
     comments.length === 0 &&
     links.length === 0 &&
+    articles.length === 0 &&
+    engagement.length === 0 &&
+    followers == null &&
     !videoTranscript
   ) {
     return null;
@@ -585,6 +601,21 @@ function CapturedContext({ item, onRetryTranscript }) {
 
   return (
     <View style={styles.contextArea}>
+      {(engagement.length > 0 || followers != null) && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Engagement</Text>
+          {engagement.map((stat) => (
+            <Text key={stat} style={styles.contextText}>
+              {stat}
+            </Text>
+          ))}
+          {followers != null && (
+            <Text style={styles.contextText}>
+              Author followers: {followers.toLocaleString()}
+            </Text>
+          )}
+        </View>
+      )}
       {media.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Media</Text>
@@ -685,18 +716,91 @@ function CapturedContext({ item, onRetryTranscript }) {
 
       {comments.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Comments</Text>
+          <Text style={styles.contextLabel}>
+            Comments ({comments.length} captured
+            {payload.comments?.reportedCount != null
+              ? ` of ${payload.comments.reportedCount} reported`
+              : ''}
+            )
+          </Text>
           {comments.map((comment, index) => (
-            <Text
-              key={`${comment.id || 'comment'}-${index}`}
-              selectable
-              style={styles.relationText}
-            >
-              {comment.text || ''}
-            </Text>
+            <View key={`${comment.id || 'comment'}-${index}`}>
+              {(comment.author?.name || comment.likes != null) && (
+                <Text style={styles.contextLabel}>
+                  {[
+                    comment.author?.name,
+                    comment.likes != null ? `${comment.likes} likes` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
+              <Text selectable style={styles.relationText}>
+                {comment.text || ''}
+              </Text>
+              {(comment.media || [])
+                .filter((entry) => entry.type === 'image')
+                .map((entry, mediaIndex) => (
+                  <Image
+                    key={`${entry.id}-${mediaIndex}`}
+                    accessibilityLabel={
+                      entry.altText || `Comment image ${mediaIndex + 1}`
+                    }
+                    resizeMode="contain"
+                    source={authenticatedFileSource(
+                      entry.storagePath,
+                      entry.sourceUrl,
+                    )}
+                    style={styles.contextImage}
+                  />
+                ))}
+            </View>
           ))}
         </View>
       )}
+      {articles.map((article) => (
+        <View key={article.url} style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Article</Text>
+          {article.title && (
+            <Text selectable style={styles.relationText}>
+              {article.title}
+            </Text>
+          )}
+          {article.text && (
+            <Text selectable style={styles.contextText}>
+              {article.text}
+            </Text>
+          )}
+          {(article.media || [])
+            .filter((entry) => entry.type === 'image')
+            .map((entry, index) => (
+              <Image
+                key={`${entry.id}-${index}`}
+                accessibilityLabel={
+                  entry.altText || `Article image ${index + 1}`
+                }
+                resizeMode="contain"
+                source={authenticatedFileSource(
+                  entry.storagePath,
+                  entry.sourceUrl,
+                )}
+                style={styles.contextImage}
+              />
+            ))}
+          <Pressable
+            onPress={() =>
+              Linking.openURL(article.url).catch(() =>
+                Alert.alert(
+                  'Could not open article',
+                  'This article could not be opened.',
+                ),
+              )
+            }
+          >
+            <Text style={styles.relationText}>Open article</Text>
+          </Pressable>
+        </View>
+      ))}
       {links.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Links</Text>
@@ -1905,7 +2009,13 @@ export default function App() {
     }
 
     enrichingShareRef.current.add(item._localId);
-    runCaptureEnrichment(item, updateSavedItem)
+    runCaptureEnrichment(
+      item,
+      updateSavedItem,
+      Platform.OS === 'web'
+        ? { fetch: fetchPublicCapture, fetchImpl: fetchPublicCapture }
+        : {},
+    )
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);
       })
@@ -1955,11 +2065,17 @@ export default function App() {
 
   const retryEnrichment = async (item) => {
     try {
+      const identity = buildManualCapture(item.sourceUrl)?.identity;
       const updatedItem = await updateSavedItem(item, {
         processStatus: 'pending',
         payload: retryCapturePayload(item.payload),
-        _capture: item._capture
-          ? { ...item._capture, state: 'pending' }
+        _capture: identity
+          ? {
+              ...item._capture,
+              identity,
+              sourceUrl: item.sourceUrl,
+              state: 'pending',
+            }
           : item._capture,
       });
       replaceItem(updatedItem);

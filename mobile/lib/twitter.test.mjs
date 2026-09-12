@@ -10,7 +10,10 @@ import {
   runCaptureEnrichment,
   retryCapturePayload,
 } from './capture/pipeline.mjs';
-import { normalizeSavedItem } from './saved-item.mjs';
+import {
+  canonicalPayloadFromExtraction,
+  normalizeSavedItem,
+} from './saved-item.mjs';
 
 const url = 'https://twitter.com/creator/status/123?s=20';
 const post = {
@@ -271,8 +274,31 @@ test('captures quoted native article as a distinct full-body child', async () =>
       title: 'Article title',
       preview_text: 'Preview',
       content: {
-        blocks: [{ text: 'First paragraph' }, { text: 'Second paragraph' }],
+        blocks: [
+          { text: 'First paragraph' },
+          { type: 'atomic', entityRanges: [{ key: 0 }] },
+          { text: 'Second paragraph' },
+        ],
+        entityMap: {
+          0: {
+            value: { data: { markdown: 'Code example' }, type: 'MARKDOWN' },
+          },
+          1: {
+            value: {
+              data: { url: 'https://example.org/reference' },
+              type: 'LINK',
+            },
+          },
+        },
       },
+      cover_media: {
+        media_info: { original_img_url: 'https://pbs.twimg.com/cover.jpg' },
+      },
+      media_entities: [
+        {
+          media_info: { original_img_url: 'https://pbs.twimg.com/inline.jpg' },
+        },
+      ],
     },
   };
   const result = await enrichTwitterUrl(url, {
@@ -285,10 +311,23 @@ test('captures quoted native article as a distinct full-body child', async () =>
   assert.equal(child.relatedItems[0].identity.objectType, 'article');
   assert.equal(
     child.relatedItems[0].content.body,
-    'First paragraph\n\nSecond paragraph',
+    'First paragraph\n\nCode example\n\nSecond paragraph',
   );
   assert.equal(child.relatedItems.length, 1);
   assert.equal(child.relatedItems[0].state, 'complete');
+  const payload = canonicalPayloadFromExtraction(result);
+  assert.equal(payload.articles[0].url, 'https://x.com/i/article/789');
+  assert.equal(payload.articles[0].sourcePostUrl, child.identity.canonicalUrl);
+  assert.equal(payload.articles[0].text.includes('Code example'), true);
+  assert.equal(payload.articles[0].media.length, 2);
+  assert.deepEqual(payload.articles[0].links, [
+    'https://example.org/reference',
+  ]);
+  assert.equal(
+    payload.links.some((link) => link.url === payload.articles[0].url),
+    true,
+  );
+  assert.equal(payload.engagement.likes, 42);
 });
 test('safe injected linked extractor can enrich child independently and preserve failure context', async () => {
   const result = await enrichTwitterUrl(url, {

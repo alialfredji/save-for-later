@@ -12,6 +12,7 @@ import {
   isPendingCaptureItem,
 } from './capture/pipeline.mjs';
 import { buildShareCapture } from './share-capture.js';
+import { canonicalPayloadFromExtraction } from './saved-item.mjs';
 
 const url = 'https://www.threads.com/@creator/post/abc';
 const root = {
@@ -127,6 +128,56 @@ test('only captures replies from root connection, excluding recommendation feeds
   assert.equal(result.conversation.items[0].type, 'reply');
   assert.equal(result.conversation.items[0].replyToAuthor, 'creator');
   assert.equal(JSON.stringify(result).includes('NOT A REPLY'), false);
+  const payload = canonicalPayloadFromExtraction(result);
+  assert.equal(payload.comments.items[0].text, 'Reply body');
+  assert.equal(payload.comments.items[0].author.handle, 'reader');
+  assert.equal(payload.comments.items[0].parentId, 'root');
+  assert.equal(payload.comments.reportedCount, 3);
+  assert.equal('media' in payload.comments.items[0], false);
+});
+
+test('keeps reply likes and media only when present, without treating parent siblings as comments', () => {
+  const liked = {
+    ...reply,
+    code: 'child',
+    pk: 'child-id',
+    like_count: 4,
+    image_versions2: {
+      candidates: [{ url: 'https://cdn.example.com/reply.jpg' }],
+    },
+  };
+  const savedReply = {
+    ...reply,
+    code: 'abc',
+    pk: 'saved-id',
+    text_post_app_info: { is_reply: true, direct_reply_count: 1 },
+  };
+  const result = parseThreadsPage(
+    fixture({
+      media: savedReply,
+      conversation: {
+        edges: [
+          {
+            node: {
+              thread_items: [
+                { post: { ...root, code: 'parent' } },
+                { post: savedReply },
+                { post: liked },
+              ],
+            },
+          },
+          thread({ ...reply, code: 'sibling' }),
+        ],
+        page_info: { has_next_page: false },
+      },
+    }),
+    identifyThreadsUrl(url),
+  );
+  const payload = canonicalPayloadFromExtraction(result);
+  assert.equal(payload.comments.items.length, 1);
+  assert.equal(payload.comments.items[0].likes, 4);
+  assert.equal(payload.comments.items[0].parentId, 'saved-id');
+  assert.equal(payload.comments.items[0].media[0].type, 'image');
 });
 
 test('deduplicates and bounds replies; distinguishes author continuation and keeps quoted context', () => {
