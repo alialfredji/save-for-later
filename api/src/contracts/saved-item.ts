@@ -76,8 +76,13 @@ const commentSchema = z.object({
 export const payloadSchema = z.object({
   schemaVersion: z.literal(1),
   content: z.object({
-    title: nullableString(10_000), description: nullableString(50_000), text: boundedString.optional(),
-    siteName: nullableString(2_000), createdAt: isoDate.nullable().optional(), language: nullableString(64),
+    kind: z.enum(['note', 'article', 'chat_thread']).optional(),
+    text: boundedString.optional(),
+    title: nullableString(10_000),
+    description: nullableString(50_000),
+    siteName: nullableString(2000),
+    createdAt: isoDate.nullable().optional(),
+    language: nullableString(64),
   }).strict().optional(),
   author: authorSchema.optional(),
   engagement: z.object({

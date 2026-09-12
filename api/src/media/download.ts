@@ -133,10 +133,11 @@ export async function downloadImage(sourceUrl: string, options: DownloadOptions)
     } finally { await dispatcher.close(); }
     const data = Buffer.concat(chunks);
     const declaredType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-    if (!declaredType || !extensions.has(declaredType)) {
+    const normalizedType = declaredType === 'image/jpg' ? 'image/jpeg' : declaredType;
+    if (!normalizedType || !extensions.has(normalizedType)) {
       throw new DownloadError('INVALID_MEDIA_TYPE', 'Media is not an allowed image or its signature does not match', false);
     }
-    return storeImage(data, declaredType, options.mediaRoot);
+    return storeImage(data, normalizedType, options.mediaRoot);
   }
   throw new DownloadError('MEDIA_REDIRECT_LIMIT', 'Too many media redirects', false);
 }

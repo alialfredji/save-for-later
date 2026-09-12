@@ -28,11 +28,28 @@ import {
   enrichTwitterUrl,
   identifyTwitterUrl,
 } from './twitter/index.mjs';
+import {
+  canHandleSubstackUrl,
+  enrichSubstackUrl,
+  identifySubstackUrl,
+} from './substack/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
 import { enqueueVideoTranscription } from '../video-transcription-state.mjs';
 import { rawExtractionFromResult } from './raw-extraction.mjs';
 
 const adapters = [
+  {
+    platform: 'substack',
+    source: 'Substack',
+    version: 'substack-v1',
+    canHandle: canHandleSubstackUrl,
+    identify: identifySubstackUrl,
+    enrich: (url, options) =>
+      enrichSubstackUrl(url, {
+        ...options,
+        fetchImpl: options?.substackFetchImpl || options?.fetchImpl,
+      }),
+  },
   {
     platform: 'instagram',
     source: 'Instagram',

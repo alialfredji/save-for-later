@@ -60,7 +60,8 @@ export async function processOneMediaJob(db: Database, options: DownloadOptions)
     if (!retry) {
       const issue = { stage: 'media_download', code: known.code, message: known.message.slice(0, 500), retryable: known.retryable };
       await db.query(
-        `UPDATE saved_items SET payload = payload || jsonb_build_object(
+        `UPDATE saved_items SET process_status = CASE WHEN process_status = 'complete' THEN 'partial' ELSE process_status END,
+         payload = payload || jsonb_build_object(
            'processing', COALESCE(payload -> 'processing', '{}'::jsonb) || jsonb_build_object(
              'processorVersion', COALESCE(payload #> '{processing,processorVersion}', '1'::jsonb),
              'attempts', COALESCE(payload #> '{processing,attempts}', '0'::jsonb),
