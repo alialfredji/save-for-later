@@ -71,6 +71,7 @@ import { buildShareCapture } from './lib/share-capture';
 import {
   authenticatedFileSource,
   checkApiConnection,
+  fetchPublicCapture,
   getApiConfig,
   saveApiConfig,
   transcribeAudio,
@@ -1772,7 +1773,13 @@ export default function App() {
     }
 
     enrichingShareRef.current.add(item._localId);
-    runCaptureEnrichment(item, updateSavedItem)
+    runCaptureEnrichment(
+      item,
+      updateSavedItem,
+      Platform.OS === 'web'
+        ? { fetch: fetchPublicCapture, fetchImpl: fetchPublicCapture }
+        : {},
+    )
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);
       })
@@ -1816,11 +1823,17 @@ export default function App() {
 
   const retryEnrichment = async (item) => {
     try {
+      const identity = buildManualCapture(item.sourceUrl)?.identity;
       const updatedItem = await updateSavedItem(item, {
         processStatus: 'pending',
         payload: retryCapturePayload(item.payload),
-        _capture: item._capture
-          ? { ...item._capture, state: 'pending' }
+        _capture: identity
+          ? {
+              ...item._capture,
+              identity,
+              sourceUrl: item.sourceUrl,
+              state: 'pending',
+            }
           : item._capture,
       });
       replaceItem(updatedItem);

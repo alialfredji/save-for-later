@@ -224,7 +224,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     });
   }
 
-  const issues = [...(previous.processing?.issues || [])];
+  const issues = [];
   for (const warning of result.warnings || []) {
     issues.push({
       stage: 'extraction',
