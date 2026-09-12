@@ -903,6 +903,12 @@ function DetailScreen({
             {body}
           </Text>
         ) : null}
+        {item.platform === 'reddit' && item.processStatus === 'processing' && (
+          <Text style={styles.syncErrorText}>
+            Reddit limits public feed requests. When you save several links,
+            capture can take a few minutes; this note will update automatically.
+          </Text>
+        )}
         {['failed', 'partial'].includes(item.processStatus) && (
           <Pressable
             accessibilityRole="button"
