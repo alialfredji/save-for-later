@@ -19,6 +19,7 @@ before(async () => {
   await db.query('DROP TABLE IF EXISTS raw_extractions, media_download_jobs, idempotency_keys, saved_items, schema_migrations CASCADE');
   await db.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
   await db.query(await readFile(new URL('../migrations/002_raw_extractions.sql', import.meta.url), 'utf8'));
+  await db.query(await readFile(new URL('../migrations/010_mcp_archive.sql', import.meta.url), 'utf8'));
   mediaRoot = await mkdtemp(join(tmpdir(), 'saved-media-'));
   app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
   transcriptionApp = await buildApp({
@@ -42,6 +43,21 @@ test('health is public and reveals no configuration', async () => {
 integration('requires authentication and uses stable errors', async () => {
   const response = await app.inject({ method: 'GET', url: '/v1/saved-items' });
   assert.equal(response.statusCode, 401); assert.deepEqual(response.json(), { error: { code: 'UNAUTHORIZED', message: 'A valid bearer token is required' } });
+});
+
+integration('publishes remote MCP OAuth metadata and challenges missing tokens', async () => {
+  const oauthApp = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url!, apiToken: token,
+    mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1,
+    mcpOAuth: { issuer: 'https://auth.example.test', resource: 'https://notes.example.test/mcp',
+      jwksUri: 'https://auth.example.test/jwks', ownerSub: 'owner-1' } }, db, logger: false });
+  try {
+    const metadata = await oauthApp.inject({ method: 'GET', url: '/.well-known/oauth-protected-resource' });
+    assert.equal(metadata.statusCode, 200);
+    assert.equal(metadata.json().resource, 'https://notes.example.test/mcp');
+    const unauthorized = await oauthApp.inject({ method: 'POST', url: '/mcp', payload: {} });
+    assert.equal(unauthorized.statusCode, 401);
+    assert.match(unauthorized.headers['www-authenticate'] as string, /oauth-protected-resource/);
+  } finally { await oauthApp.close(); }
 });
 
 integration('creates, replays idempotently, lists, patches, retries, and deletes', async () => {

@@ -180,13 +180,15 @@ export function parsePayload(value: unknown): CanonicalPayload {
   return result.data;
 }
 
-export type SavedItem = CreateSavedItem & { id: string; createdAt: string; updatedAt: string };
+export type SavedItem = CreateSavedItem & { id: string; archived: boolean; archivedAt: string | null; createdAt: string; updatedAt: string };
 
 export function mapSavedItem(row: any): SavedItem {
   return {
     id: String(row.id), itemType: row.item_type, platform: row.platform, sourceUrl: row.source_url,
     canonicalUrl: row.canonical_url, platformItemId: row.platform_item_id, processStatus: row.process_status,
-    annotation: row.annotation, payload: row.payload, tags: row.tags, createdAt: new Date(row.created_at).toISOString(),
+    annotation: row.annotation, payload: row.payload, tags: row.tags,
+    archived: Boolean(row.archived_at), archivedAt: row.archived_at ? new Date(row.archived_at).toISOString() : null,
+    createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
   };
 }

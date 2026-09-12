@@ -11,6 +11,7 @@ import { savedItemRoutes } from './routes/saved-items.js';
 import { transcriptionRoutes } from './routes/transcriptions.js';
 import { fileRoutes } from './routes/files.js';
 import { publicFetchRoutes } from './routes/public-fetch.js';
+import { mcpRoutes } from './mcp.js';
 
 export type AppOptions = { config: Config; db: Database; logger?: boolean; fetcher?: typeof fetch };
 
@@ -27,6 +28,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
   await app.register(rateLimit, { global: true, max: 120, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { files: 1, fileSize: 25 * 1024 * 1024, fields: 0 } });
   await app.register(healthRoutes);
+  if (config.mcpDevToken || config.mcpOAuth) await mcpRoutes(app, db, config);
   await app.register(async (v1) => {
     v1.addHook('onRequest', createAuthHook(config.apiToken));
     await savedItemRoutes(v1, db);
