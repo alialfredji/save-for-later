@@ -79,6 +79,7 @@ import {
 } from './lib/video-transcription-worker';
 import {
   authenticatedFileSource,
+  captureReddit,
   checkApiConnection,
   fetchSubstackViaLocalQa,
   fetchPublicCapture,
@@ -688,11 +689,12 @@ function CapturedContext({ item, onRetryTranscript }) {
     );
   const followers = payload.author?.followers;
   const videoTranscript = payload.transcript;
+  const commentDepths = new Map();
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
-    comments.length === 0 &&
+    !payload.comments &&
     links.length === 0 &&
     articles.length === 0 &&
     engagement.length === 0 &&
@@ -825,48 +827,57 @@ function CapturedContext({ item, onRetryTranscript }) {
           </View>
         )}
 
-      {comments.length > 0 && (
+      {payload.comments && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>
-            Comments ({comments.length} captured
+            Comments ({payload.comments.capturedCount} captured
             {payload.comments?.reportedCount != null
               ? ` of ${payload.comments.reportedCount} reported`
               : ''}
-            )
+            ){payload.comments.truncated ? ' · Partial' : ''}
           </Text>
-          {comments.map((comment, index) => (
-            <View key={`${comment.id || 'comment'}-${index}`}>
-              {(comment.author?.name || comment.likes != null) && (
-                <Text style={styles.contextLabel}>
-                  {[
-                    comment.author?.name,
-                    comment.likes != null ? `${comment.likes} likes` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+          {comments.map((comment, index) => {
+            const depth = comment.parentId
+              ? Math.min(3, (commentDepths.get(comment.parentId) || 0) + 1)
+              : 0;
+            if (comment.id) commentDepths.set(comment.id, depth);
+            return (
+              <View
+                key={`${comment.id || 'comment'}-${index}`}
+                style={{ marginLeft: depth * 12 }}
+              >
+                {(comment.author?.name || comment.likes != null) && (
+                  <Text style={styles.contextLabel}>
+                    {[
+                      comment.author?.name,
+                      comment.likes != null ? `${comment.likes} likes` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
+                )}
+                <Text selectable style={styles.relationText}>
+                  {comment.text || ''}
                 </Text>
-              )}
-              <Text selectable style={styles.relationText}>
-                {comment.text || ''}
-              </Text>
-              {(comment.media || [])
-                .filter((entry) => entry.type === 'image')
-                .map((entry, mediaIndex) => (
-                  <Image
-                    key={`${entry.id}-${mediaIndex}`}
-                    accessibilityLabel={
-                      entry.altText || `Comment image ${mediaIndex + 1}`
-                    }
-                    resizeMode="contain"
-                    source={authenticatedFileSource(
-                      entry.storagePath,
-                      entry.sourceUrl,
-                    )}
-                    style={styles.contextImage}
-                  />
-                ))}
-            </View>
-          ))}
+                {(comment.media || [])
+                  .filter((entry) => entry.type === 'image')
+                  .map((entry, mediaIndex) => (
+                    <Image
+                      key={`${entry.id}-${mediaIndex}`}
+                      accessibilityLabel={
+                        entry.altText || `Comment image ${mediaIndex + 1}`
+                      }
+                      resizeMode="contain"
+                      source={authenticatedFileSource(
+                        entry.storagePath,
+                        entry.sourceUrl,
+                      )}
+                      style={styles.contextImage}
+                    />
+                  ))}
+              </View>
+            );
+          })}
         </View>
       )}
       {articles.map((article) => (
@@ -1225,6 +1236,14 @@ function DetailScreen({
           </View>
         )}
         {source && <Text style={styles.detailSource}>{source}</Text>}
+        {item.payload?.author?.name && (
+          <Text style={styles.detailSource}>By {item.payload.author.name}</Text>
+        )}
+        {item.payload?.engagement?.score != null && (
+          <Text style={styles.detailSource}>
+            Score {item.payload.engagement.score}
+          </Text>
+        )}
         {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
         {captureByline(item) ? (
           <Text style={styles.detailByline}>{captureByline(item)}</Text>
@@ -1244,6 +1263,12 @@ function DetailScreen({
             {body}
           </Text>
         ) : null}
+        {item.platform === 'reddit' && item.processStatus === 'processing' && (
+          <Text style={styles.syncErrorText}>
+            Reddit limits public feed requests. When you save several links,
+            capture can take a few minutes; this note will update automatically.
+          </Text>
+        )}
         {item.itemType === 'link' &&
           item.payload?.content?.text &&
           item.payload.content.text !== body && (
@@ -1268,7 +1293,11 @@ function DetailScreen({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Text style={styles.retryButtonText}>Retry captured context</Text>
+              <Text style={styles.retryButtonText}>
+                {item.processStatus === 'partial'
+                  ? 'Retry missing context'
+                  : 'Retry captured context'}
+              </Text>
             </Pressable>
           )}
         <CapturedContext item={item} onRetryTranscript={onRetryTranscript} />
@@ -2285,11 +2314,12 @@ export default function App() {
         ? {
             fetch: fetchPublicCapture,
             fetchImpl: fetchPublicCapture,
+            redditCapture: captureReddit,
             ...(process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN
               ? { substackFetchImpl: fetchSubstackViaLocalQa }
               : {}),
           }
-        : {},
+        : { redditCapture: captureReddit },
     )
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);

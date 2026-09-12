@@ -1,7 +1,25 @@
 # Reddit complete capture integration plan
 
-Status: proposed implementation plan for after the Supabase-to-Fastify migration  
-Last researched: 2026-09-11
+Status: historical full-capture proposal; the accepted public-feed implementation is documented in `reddit-capture.md`
+Last researched: 2026-09-12
+
+The credential-free implementation in PR #18 reads Reddit's public Atom feed for the
+post body, available preview media/outbound link, and comments. This was tested
+on all four supplied URLs and stored in the isolated test database. Feed
+coverage is marked partial because it may omit older comments, reply
+relationships, and full gallery or native-video media. The previous app's
+Defuddle-on-HTML approach now receives Reddit's network-security page here;
+the old `/.json` route returns 403. oEmbed remains the title/author fallback
+when the feed is unavailable. The proposed OAuth client, credentials, and full
+Data API extraction below are **not implemented or configurable** in this PR.
+The outcome below is retained as historical planning context, not a description
+of the current application.
+
+Follow-up live testing found that concurrent feed requests intermittently
+returned HTTP 429 with `x-ratelimit-remaining: 0` and a roughly one-minute
+reset, even for the same public post. The server now serializes and paces feed
+requests, retries that response, and reuses a recent successful capture for
+duplicate links. Bursts may remain in `processing` for several minutes.
 
 ## 1. Outcome
 
@@ -75,8 +93,9 @@ these again at implementation time because they can change:
 Do not make undocumented public page JSON, browser cookies, logged-in scraping,
 or a third-party Reddit mirror the production dependency. Reddit's public web
 page returned an anti-bot challenge for all four supplied links during this
-research. A generic Open Graph/oEmbed result may be used as a root-post fallback
-only; it cannot claim complete thread capture.
+research. Reddit's public Atom feed can supply a partial, credential-free
+capture; oEmbed provides a title/author fallback. Neither can claim complete
+thread capture.
 
 ## 3. Supplied acceptance fixtures
 

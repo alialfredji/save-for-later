@@ -88,6 +88,7 @@ export const payloadSchema = z.object({
   engagement: z.object({
     views: z.number().int().nonnegative().nullable().optional(),
     likes: z.number().int().nonnegative().nullable().optional(),
+    score: z.number().int().nullable().optional(),
     comments: z.number().int().nonnegative().nullable().optional(),
     shares: z.number().int().nonnegative().nullable().optional(),
     reposts: z.number().int().nonnegative().nullable().optional(),

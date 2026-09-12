@@ -25,11 +25,16 @@ function normalizeApiUrl(value) {
 export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
   if (Platform.OS === 'web') {
-    cachedConfig = {
-      apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
-      // Only a non-secret placeholder for the loopback QA proxy belongs here.
-      token: process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN || '',
-    };
+    const localProxy =
+      process.env.EXPO_PUBLIC_LOCAL_API_PROXY === 'true' &&
+      /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(window.location.origin);
+    cachedConfig = localProxy
+      ? { apiUrl: window.location.origin, token: 'local-web-proxy' }
+      : {
+          apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
+          // Only a non-secret placeholder for the loopback QA proxy belongs here.
+          token: process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN || '',
+        };
     return cachedConfig;
   }
   const [storedUrl, token] = await Promise.all([
@@ -128,6 +133,13 @@ export async function retryProcessing(id) {
     { method: 'POST', body: '{}' },
   );
   return result.item;
+}
+
+export async function captureReddit(sourceUrl) {
+  return client.request('/v1/reddit/capture', {
+    method: 'POST',
+    body: JSON.stringify({ sourceUrl }),
+  });
 }
 
 export async function transcribeAudio(uri) {

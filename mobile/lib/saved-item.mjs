@@ -290,7 +290,13 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
 
 export function normalizeSavedItem(input) {
   const legacy = input?.payload || {};
-  const identity = legacy.identity || {};
+  const identity = legacy.identity || {
+    platform: input.platform,
+    platformItemId: input.platformItemId,
+    canonicalUrl: input.canonicalUrl,
+    sourceUrl: input.sourceUrl,
+    objectType: 'post',
+  };
   const sourceUrl = text(
     input.sourceUrl || legacy.capture?.submitted_url || legacy.submitted_url,
   );
@@ -317,7 +323,9 @@ export function normalizeSavedItem(input) {
   const canonicalPayload =
     legacy.schemaVersion === 1
       ? legacy
-      : isGenericCapture
+      : isGenericCapture ||
+          (legacy.kind === 'share_capture' &&
+            ['pending', 'running'].includes(legacyJob?.state))
         ? { schemaVersion: 1 }
         : itemType !== 'note'
           ? canonicalPayloadFromExtraction(legacy, {})
@@ -330,22 +338,30 @@ export function normalizeSavedItem(input) {
   return {
     ...input,
     _capture:
-      input._capture ||
-      (itemType !== 'note'
+      itemType !== 'note'
         ? {
-            sourceUrl,
-            source: text(legacy.source) || platform,
-            identity,
-            state: legacyJob?.state || input.processStatus || 'pending',
-            attempts: legacyJob?.attempts || 0,
+            sourceUrl: input._capture?.sourceUrl || sourceUrl,
+            source: input._capture?.source || text(legacy.source) || platform,
+            receipt: input._capture?.receipt || legacy.capture,
+            identity: { ...identity, ...input._capture?.identity, platform },
+            state:
+              input._capture?.state ||
+              legacyJob?.state ||
+              input.processStatus ||
+              'pending',
+            attempts: input._capture?.attempts || legacyJob?.attempts || 0,
           }
-        : undefined),
+        : undefined,
     itemType,
     platform: itemType === 'social' ? platform : null,
     sourceUrl,
     canonicalUrl: isGenericCapture
       ? null
-      : text(input.canonicalUrl || identity.canonicalUrl || sourceUrl),
+      : text(
+          input.canonicalUrl ||
+            identity.canonicalUrl ||
+            (identity.platform === 'reddit' ? null : sourceUrl),
+        ),
     platformItemId: text(
       input.platformItemId || identity.platformItemId || identity.objectId,
     ),

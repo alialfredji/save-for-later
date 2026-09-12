@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: save_for_later
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -31,7 +31,7 @@ services:
       MEDIA_DOWNLOAD_CONCURRENCY: ${MEDIA_DOWNLOAD_CONCURRENCY:-2}
       WEB_ORIGIN: ${WEB_ORIGIN:-}
     ports:
-      - "${API_BIND_ADDRESS:-0.0.0.0}:3000:3000"
+      - "${API_BIND_ADDRESS:-0.0.0.0}:${API_PORT:-3000}:3000"
     volumes:
       - ${MEDIA_HOST_PATH:-./media}:/data/media
     tmpfs:

@@ -10,6 +10,7 @@ import { healthRoutes } from './routes/health.js';
 import { savedItemRoutes } from './routes/saved-items.js';
 import { transcriptionRoutes } from './routes/transcriptions.js';
 import { fileRoutes } from './routes/files.js';
+import { redditCaptureRoutes } from './routes/reddit-capture.js';
 import { publicFetchRoutes } from './routes/public-fetch.js';
 
 export type AppOptions = { config: Config; db: Database; logger?: boolean; fetcher?: typeof fetch };
@@ -31,6 +32,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     v1.addHook('onRequest', createAuthHook(config.apiToken));
     await savedItemRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
+    await redditCaptureRoutes(v1, fetcher);
     await publicFetchRoutes(v1, fetcher);
     await fileRoutes(v1, config.mediaRoot, config.maxImageBytes);
   }, { prefix: '/v1' });
