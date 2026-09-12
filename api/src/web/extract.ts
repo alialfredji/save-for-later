@@ -1,4 +1,6 @@
 import { load } from 'cheerio';
+import { DefuddleClass } from 'defuddle/node';
+import { parseHTML } from 'linkedom';
 import type { CanonicalPayload } from '../contracts/saved-item.js';
 import { WebIssue, type WebResponse } from './fetch.js';
 
@@ -14,6 +16,7 @@ const iso = (value: unknown) => {
   const date = typeof value === 'string' ? new Date(value) : null;
   return date && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
 };
+const supportedImageUrl = (value: string) => !/\.(?:svg|ico)(?:[?#]|$)/i.test(value);
 
 function matchesImageType(type: string, body: Buffer) {
   if (type === 'image/jpeg') return body.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]));
@@ -50,6 +53,13 @@ export function extractWebContent(response: WebResponse): Extraction {
   if ((html.match(/<\w+[\s/>]/g) || []).length > 50_000) throw new WebIssue('RESPONSE_TOO_LARGE', 'The page contains too many elements', false);
   let $;
   try { $ = load(html); } catch { throw new WebIssue('HTML_PARSE_FAILED', 'The page could not be parsed', false); }
+  let readable: ReturnType<DefuddleClass['parse']> | null = null;
+  try {
+    const { document } = parseHTML(html);
+    Object.defineProperty(document, 'location', { value: { href: url } });
+    // Only parse the supplied HTML. Async extractors may fetch other URLs without our SSRF checks.
+    readable = new DefuddleClass(document as unknown as Document, { url, useAsync: false }).parse();
+  } catch { /* Keep the basic parser as a fallback. */ }
   const meta = (key: string) => clean($(`meta[property="${key}"], meta[name="${key}"]`).first().attr('content'), 50_000);
   const jsonLd: Record<string, unknown>[] = [];
   $('script[type="application/ld+json"]').slice(0, 10).each((_, element) => {
@@ -64,20 +74,20 @@ export function extractWebContent(response: WebResponse): Extraction {
   const article = jsonLd.find((entry) => /Article|NewsArticle|BlogPosting/i.test(String(entry['@type'] || '')));
   const product = jsonLd.find((entry) => /Product/i.test(String(entry['@type'] || '')));
   const structured = article || product;
-  const title = clean(structured?.headline || structured?.name, 10_000) || meta('og:title') || meta('twitter:title') || clean($('title').first().text(), 10_000);
-  const description = clean(structured?.description, 50_000) || meta('og:description') || meta('description') || meta('twitter:description');
-  const siteName = meta('og:site_name') || site;
+  const title = clean(structured?.headline || structured?.name, 10_000) || clean(readable?.title, 10_000) || meta('og:title') || meta('twitter:title') || clean($('title').first().text(), 10_000);
+  const description = clean(readable?.description, 50_000) || clean(structured?.description, 50_000) || meta('og:description') || meta('description') || meta('twitter:description');
+  const siteName = clean(readable?.site, 2_000) || meta('og:site_name') || site;
   const authorValue = article?.author;
   const authorObject = Array.isArray(authorValue) ? authorValue[0] : authorValue;
-  const authorName = clean(typeof authorObject === 'object' && authorObject !== null ? (authorObject as Record<string, unknown>).name : authorObject, 2_000) || clean($('meta[name="author"]').attr('content'), 2_000);
-  const date = iso(article?.datePublished || meta('article:published_time'));
+  const authorName = clean(readable?.author, 2_000) || clean(typeof authorObject === 'object' && authorObject !== null ? (authorObject as Record<string, unknown>).name : authorObject, 2_000) || clean($('meta[name="author"]').attr('content'), 2_000);
+  const date = iso(readable?.published) || iso(article?.datePublished || meta('article:published_time'));
   const canonicalUrl = absolute($('link[rel="canonical"]').first().attr('href'), url) || url;
-  const imageValues = [structured?.image, meta('og:image'), meta('twitter:image')].flatMap((value) => Array.isArray(value) ? value : [value]);
+  const imageValues = [readable?.image, structured?.image, meta('og:image'), meta('twitter:image')].flatMap((value) => Array.isArray(value) ? value : [value]);
   const images: string[] = [];
   for (const candidate of imageValues) {
     const raw = typeof candidate === 'object' && candidate !== null ? (candidate as Record<string, unknown>).url : candidate;
     const image = absolute(typeof raw === 'string' ? raw : undefined, url);
-    if (image && !images.includes(image)) images.push(image);
+    if (image && supportedImageUrl(image) && !images.includes(image)) images.push(image);
   }
   $('script,style,noscript,nav,header,footer,form,aside,[hidden],[aria-hidden="true"],.cookie-banner,.cookie-consent').remove();
   let main = $('article').first().length ? $('article').first() : $('main').first();
@@ -93,17 +103,27 @@ export function extractWebContent(response: WebResponse): Extraction {
     });
   }
   if (!main.length) main = $('body').first();
-  main.find('h1,h2,h3,h4,p,li,blockquote,br,tr').each((_, element) => { $(element).prepend('\n'); });
-  const body = main.text().split('\n').map((line) => clean(line, 100_000)).filter(Boolean).join('\n').slice(0, 100_000);
-  main.find('img').each((_, element) => {
-    const image = absolute($(element).attr('src'), url);
-    if (image && !images.includes(image) && images.length < 10) images.push(image);
+  let content$ = readable?.content ? load(readable.content) : $;
+  let contentMain = readable?.content ? content$('body') : main;
+  const textOf = () => {
+    contentMain.find('h1,h2,h3,h4,p,li,blockquote,br,tr,pre').each((_, element) => { content$(element).prepend('\n'); });
+    return contentMain.text().split('\n').map((line) => clean(line, 100_000)).filter(Boolean).join('\n').slice(0, 100_000);
+  };
+  let body = textOf();
+  if (body.length < 30 && readable?.content) {
+    content$ = $;
+    contentMain = main;
+    body = textOf();
+  }
+  contentMain.find('img').each((_, element) => {
+    const image = absolute(content$(element).attr('src'), url);
+    if (image && supportedImageUrl(image) && !images.includes(image) && images.length < 10) images.push(image);
   });
   const links: NonNullable<CanonicalPayload['links']> = [];
-  main.find('a[href]').each((_, element) => {
+  contentMain.find('a[href]').each((_, element) => {
     if (links.length >= 100) return;
-    const href = absolute($(element).attr('href'), url);
-    if (href && href !== canonicalUrl && !links.some((link) => link.url === href)) links.push({ type: 'outbound', url: href, title: clean($(element).text(), 10_000) || null });
+    const href = absolute(content$(element).attr('href'), url);
+    if (href && href !== canonicalUrl && !links.some((link) => link.url === href)) links.push({ type: 'outbound', url: href, title: clean(content$(element).text(), 10_000) || null });
   });
   $('link[rel="alternate"][type="application/json+oembed"]').slice(0, 1).each((_, element) => {
     const href = absolute($(element).attr('href'), url);

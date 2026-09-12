@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractWebContent } from '../src/web/extract.js';
 import { validateWebUrl, WebIssue } from '../src/web/fetch.js';
+import { extractMediumFeedContent, mediumFeedUrl } from '../src/web/medium.js';
 
 const page = (html: string, finalUrl = 'https://example.com/path') => ({
   finalUrl, contentType: 'text/html', body: Buffer.from(html), status: 200, bytes: Buffer.byteLength(html),
@@ -50,4 +51,22 @@ test('rejects unsafe URL forms and every unsafe resolved address', async () => {
   }) as typeof import('node:dns').promises.lookup;
   await assert.rejects(validateWebUrl('https://example.com', rebound),
     (error: unknown) => error instanceof WebIssue && error.code === 'UNSAFE_DESTINATION');
+});
+
+test('recovers a blocked Medium article from its public author feed', () => {
+  const sourceUrl = 'https://medium.com/@writer/a-useful-post-abcdef123456?source=rss-feed';
+  assert.equal(mediumFeedUrl(sourceUrl), 'https://medium.com/feed/@writer');
+  assert.equal(mediumFeedUrl('https://example.com/@writer/a-useful-post-abcdef123456'), null);
+  const xml = `<rss><channel><item><title>A useful post</title>
+    <guid>https://medium.com/p/abcdef123456</guid><dc:creator>Writer</dc:creator>
+    <pubDate>Sat, 12 Sep 2026 10:00:00 GMT</pubDate>
+    <content:encoded><![CDATA[<h1>A useful post</h1><p>Full article text with enough detail to read.</p><script>secret()</script>]]></content:encoded>
+  </item></channel></rss>`;
+  const result = extractMediumFeedContent({ finalUrl: 'https://medium.com/feed/@writer', contentType: 'text/xml', body: Buffer.from(xml), status: 200, bytes: Buffer.byteLength(xml) }, sourceUrl);
+  assert.equal(result.status, 'complete');
+  assert.equal(result.canonicalUrl, 'https://medium.com/@writer/a-useful-post-abcdef123456');
+  assert.equal(result.payload.content?.title, 'A useful post');
+  assert.match(result.payload.content?.text || '', /Full article text/);
+  assert.doesNotMatch(result.payload.content?.text || '', /secret/);
+  assert.equal(result.payload.author?.name, 'Writer');
 });

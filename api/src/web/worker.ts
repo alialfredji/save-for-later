@@ -3,6 +3,7 @@ import { parsePayload } from '../contracts/saved-item.js';
 import { enqueueMediaJobs } from '../media/worker.js';
 import { extractWebContent } from './extract.js';
 import { fetchWebLink, WebIssue } from './fetch.js';
+import { extractMediumFeedContent, mediumFeedUrl } from './medium.js';
 
 type LinkJob = { id: string; source_url: string; payload: ReturnType<typeof parsePayload> };
 
@@ -34,18 +35,36 @@ export async function processOneWebLink(db: Database, fetcher: typeof fetchWebLi
   if (!job) return false;
   const started = Date.now();
   try {
-    const response = await fetcher(job.source_url);
-    const extracted = extractWebContent(response);
+    let response: Awaited<ReturnType<typeof fetchWebLink>>;
+    let extracted: ReturnType<typeof extractWebContent>;
+    let methods: string[] | null = null;
+    try {
+      response = await fetcher(job.source_url);
+      extracted = extractWebContent(response);
+    } catch (error) {
+      const feedUrl = mediumFeedUrl(job.source_url);
+      if (!(error instanceof WebIssue) || error.code !== 'HTTP_BLOCKED' || !feedUrl) throw error;
+      try {
+        response = await fetcher(feedUrl);
+        extracted = extractMediumFeedContent(response, job.source_url);
+        methods = ['medium-rss'];
+      } catch { throw error; }
+    }
     const client = await db.connect();
     try {
       await client.query('BEGIN');
       const current = await client.query<{ payload: ReturnType<typeof parsePayload> }>('SELECT payload FROM saved_items WHERE id = $1 FOR UPDATE', [job.id]);
       if (current.rows[0]) {
         const previous = current.rows[0].payload;
+        const media = extracted.payload.media?.map((item) => {
+          const archived = previous.media?.find((old) => old.sourceUrl === item.sourceUrl && old.storagePath);
+          return archived ? { ...item, storagePath: archived.storagePath } : item;
+        });
         const payload = parsePayload({ ...previous, ...extracted.payload,
+          ...(media ? { media } : {}),
           processing: { ...previous.processing, processorVersion: 1,
             attempts: job.payload.processing!.attempts, lastAttemptAt: job.payload.processing!.lastAttemptAt,
-            methods: response.contentType.startsWith('image/') ? ['image'] : response.contentType === 'text/plain' ? ['plain-text'] : ['html', 'metadata'],
+            methods: methods || (response.contentType.startsWith('image/') ? ['image'] : response.contentType === 'text/plain' ? ['plain-text'] : ['html', 'metadata']),
             issues: extracted.issues || [] } });
         await client.query('UPDATE saved_items SET canonical_url = $2, process_status = $3, payload = $4::jsonb, updated_at = now() WHERE id = $1',
           [job.id, extracted.canonicalUrl, extracted.status, JSON.stringify(payload)]);
