@@ -28,7 +28,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     await savedItemRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
     await fileRoutes(v1, config.mediaRoot);
-    await redditCaptureRoutes(v1, config.reddit || { enabled: false }, fetcher);
+    await redditCaptureRoutes(v1, fetcher);
   }, { prefix: '/v1' });
   return app;
 }

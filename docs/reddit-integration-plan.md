@@ -1,24 +1,25 @@
 # Reddit complete capture integration plan
 
-Status: partial implementation in PR #18; complete Data API path remains gated  
+Status: historical full-capture proposal; the accepted public-feed implementation is documented in `reddit-capture.md`
 Last researched: 2026-09-12
 
-The credential-free implementation now reads Reddit's public Atom feed for the
+The credential-free implementation in PR #18 reads Reddit's public Atom feed for the
 post body, available preview media/outbound link, and comments. This was tested
 on all four supplied URLs and stored in the isolated test database. Feed
 coverage is marked partial because it may omit older comments, reply
 relationships, and full gallery or native-video media. The previous app's
 Defuddle-on-HTML approach now receives Reddit's network-security page here;
 the old `/.json` route returns 403. oEmbed remains the title/author fallback
-when the feed is unavailable. The outcome below remains the target for approved
-Data API access rather than a claim about the public-feed result.
+when the feed is unavailable. The proposed OAuth client, credentials, and full
+Data API extraction below are **not implemented or configurable** in this PR.
+The outcome below is retained as historical planning context, not a description
+of the current application.
 
 Follow-up live testing found that concurrent feed requests intermittently
 returned HTTP 429 with `x-ratelimit-remaining: 0` and a roughly one-minute
 reset, even for the same public post. The server now serializes and paces feed
 requests, retries that response, and reuses a recent successful capture for
-duplicate links. Bursts may remain in `processing` for several minutes; the
-approved Data API remains the route to substantially higher-throughput capture.
+duplicate links. Bursts may remain in `processing` for several minutes.
 
 ## 1. Outcome
 

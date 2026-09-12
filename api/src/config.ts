@@ -10,10 +10,6 @@ const envSchema = z.object({
     (value) => (value === '' ? undefined : value),
     z.string().min(1).optional(),
   ),
-  REDDIT_ENABLED: z.enum(['true', 'false']).default('false'),
-  REDDIT_CLIENT_ID: z.string().optional(),
-  REDDIT_CLIENT_SECRET: z.string().optional(),
-  REDDIT_USER_AGENT: z.string().optional(),
   MEDIA_ROOT: z.string().min(1).default('./media'),
   MAX_IMAGE_BYTES: z.coerce.number().int().positive().default(20 * 1024 * 1024),
   MEDIA_DOWNLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
@@ -25,7 +21,6 @@ export type Config = {
   databaseUrl: string;
   apiToken: string;
   groqApiKey?: string;
-  reddit?: { enabled: boolean; clientId?: string; clientSecret?: string; userAgent?: string };
   mediaRoot: string;
   maxImageBytes: number;
   mediaDownloadConcurrency: number;
@@ -39,12 +34,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: value.DATABASE_URL,
     apiToken: value.API_TOKEN,
     ...(value.GROQ_API_KEY ? { groqApiKey: value.GROQ_API_KEY } : {}),
-    reddit: {
-      enabled: value.REDDIT_ENABLED === 'true',
-      clientId: value.REDDIT_CLIENT_ID,
-      clientSecret: value.REDDIT_CLIENT_SECRET,
-      userAgent: value.REDDIT_USER_AGENT,
-    },
     mediaRoot: resolve(value.MEDIA_ROOT),
     maxImageBytes: value.MAX_IMAGE_BYTES,
     mediaDownloadConcurrency: value.MEDIA_DOWNLOAD_CONCURRENCY,
