@@ -34,6 +34,11 @@ test('classifies supported forms and preserves submitted URL', () => {
   const cases = [
     [noteUrl, 'note', 'note:321407111'],
     [
+      'https://substack.com/profile/354103791-niharika-sikka/note/c-331834511?r=tracking',
+      'note',
+      'note:331834511',
+    ],
+    [
       'https://substack.com/@theaibreak/note/p-215218285',
       'article',
       'post:215218285',

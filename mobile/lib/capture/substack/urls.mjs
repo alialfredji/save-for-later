@@ -50,6 +50,13 @@ export function identifySubstackUrl(value) {
   if ((match = /^\/@[a-zA-Z0-9_-]+\/note\/([cp])-(\d+)\/?$/.exec(path))) {
     objectType = match[1] === 'c' ? 'note' : 'article';
     platformItemId = `${match[1] === 'c' ? 'note' : 'post'}:${match[2]}`;
+  } else if (
+    (match = /^\/profile\/\d+-[a-zA-Z0-9_-]+\/note\/([cp])-(\d+)\/?$/.exec(
+      path,
+    ))
+  ) {
+    objectType = match[1] === 'c' ? 'note' : 'article';
+    platformItemId = `${match[1] === 'c' ? 'note' : 'post'}:${match[2]}`;
   } else if ((match = /^\/home\/post\/p-(\d+)\/?$/.exec(path))) {
     objectType = 'article';
     platformItemId = `post:${match[1]}`;
