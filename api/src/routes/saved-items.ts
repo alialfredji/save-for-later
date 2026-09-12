@@ -12,7 +12,8 @@ export async function savedItemRoutes(app: FastifyInstance, db: Database) {
     const query = request.query as Record<string, unknown>;
     if (!Object.keys(query).length) return items.listLegacy();
     const archived = query.archived === undefined ? undefined : z.enum(['true', 'false']).parse(query.archived) === 'true';
-    return items.search(searchSchema.parse({ ...query, ...(archived === undefined ? {} : { archived }) }));
+    const includeArchived = query.includeArchived === undefined ? undefined : z.enum(['true', 'false']).parse(query.includeArchived) === 'true';
+    return items.search(searchSchema.parse({ ...query, ...(archived === undefined ? {} : { archived }), ...(includeArchived === undefined ? {} : { includeArchived }) }));
   });
   app.get('/saved-items/:id', async (request) => ({ item: await items.get(params.parse(request.params).id) }));
   app.get('/saved-items/:id/raw-extractions', async (request) => items.rawLegacy(params.parse(request.params).id));
@@ -21,7 +22,7 @@ export async function savedItemRoutes(app: FastifyInstance, db: Database) {
     return reply.code(result.created ? 201 : 200).send({ item: result.item });
   });
   app.post('/saved-items/from-link', async (request, reply) => {
-    const input = z.object({ url: z.url().max(4096), annotation: z.string().max(100_000).optional(),
+    const input = z.object({ url: z.url().max(4096), annotation: z.string().max(100_000).optional(), listId: idSchema.optional(),
       tags: z.array(z.string().min(1).max(100)).max(100).optional() }).strict().parse(request.body);
     const result = await createFromLink(db, { ...input, idempotencyKey: z.string().parse(request.headers['idempotency-key']) });
     return reply.code(result.created ? 201 : 200).send({ item: result.item });

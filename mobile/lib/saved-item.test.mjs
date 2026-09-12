@@ -30,6 +30,27 @@ test('normalizes a social capture at the adapter boundary', () => {
   assert.equal(item.payload.schemaVersion, 1);
 });
 
+test('older cached items gain a list and writes retain explicit list membership', () => {
+  assert.equal(
+    normalizeSavedItem({ itemType: 'note', annotation: 'old' }).listId,
+    '1',
+  );
+  assert.equal(
+    normalizeSavedItem({ itemType: 'note', annotation: 'old', archived: true })
+      .listId,
+    '4',
+  );
+  const item = writableSavedItem({
+    itemType: 'note',
+    annotation: 'new',
+    listId: '2',
+    processStatus: 'complete',
+    payload: { schemaVersion: 1 },
+    tags: [],
+  });
+  assert.equal(item.listId, '2');
+});
+
 test('maps provider output to bounded canonical payload', () => {
   const payload = canonicalPayloadFromExtraction({
     capturedAt: '2026-09-11T12:00:00Z',

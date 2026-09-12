@@ -8,6 +8,7 @@ import { createAuthHook } from './auth.js';
 import { installErrorHandler } from './errors.js';
 import { healthRoutes } from './routes/health.js';
 import { savedItemRoutes } from './routes/saved-items.js';
+import { collectionRoutes } from './routes/collections.js';
 import { transcriptionRoutes } from './routes/transcriptions.js';
 import { fileRoutes } from './routes/files.js';
 import { redditCaptureRoutes } from './routes/reddit-capture.js';
@@ -33,6 +34,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
   await app.register(async (v1) => {
     v1.addHook('onRequest', createAuthHook(config.apiToken));
     await savedItemRoutes(v1, db);
+    await collectionRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
     await redditCaptureRoutes(v1, fetcher);
     await publicFetchRoutes(v1, fetcher);

@@ -20,14 +20,15 @@ http
 
     const isApiRequest = request.url?.startsWith('/v1/');
     const upstreamPort = isApiRequest ? apiPort : expoPort;
+    const upstreamHost = isApiRequest ? '127.0.0.1' : 'localhost';
     const headers = {
       ...request.headers,
-      host: `127.0.0.1:${upstreamPort}`,
+      host: `${upstreamHost}:${upstreamPort}`,
       ...(isApiRequest ? { authorization: `Bearer ${apiToken}` } : {}),
     };
     const upstream = http.request(
       {
-        hostname: '127.0.0.1',
+        hostname: upstreamHost,
         port: upstreamPort,
         path: request.url,
         method: request.method,

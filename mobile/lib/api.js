@@ -68,7 +68,47 @@ const client = createApiClient({
 });
 
 export async function getSavedItems() {
-  return (await client.request('/v1/saved-items')).items;
+  const items = [];
+  let cursor;
+  do {
+    const query = new URLSearchParams({
+      includeArchived: 'true',
+      limit: '100',
+    });
+    if (cursor) query.set('cursor', cursor);
+    const page = await client.request(`/v1/saved-items?${query}`);
+    items.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
+}
+
+export async function getLists() {
+  return (await client.request('/v1/lists')).lists;
+}
+
+export async function createList(name) {
+  return (
+    await client.request('/v1/lists', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    })
+  ).list;
+}
+
+export async function deleteList(id) {
+  await client.request(`/v1/lists/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function getTags(query = '') {
+  return (await client.request(`/v1/tags?query=${encodeURIComponent(query)}`))
+    .tags;
+}
+
+export async function getPlatforms() {
+  return (await client.request('/v1/platforms')).platforms;
 }
 
 export async function fetchSubstackViaLocalQa(url, options = {}) {
@@ -109,7 +149,7 @@ export async function createSavedItem(item, idempotencyKey) {
 export async function updateSavedItem(item, changes) {
   const body =
     item.itemType === 'link'
-      ? { annotation: item.annotation, tags: item.tags }
+      ? { annotation: item.annotation, tags: item.tags, listId: item.listId }
       : writableSavedItem({ ...item, ...changes });
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(item.id)}`,
