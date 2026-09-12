@@ -310,7 +310,7 @@ async function saveLocalItem(itemOrBuild, type) {
   });
 }
 
-export async function createSavedPayload(payload, annotation) {
+export async function createSavedPayload(payload, annotation, tags = []) {
   await loadLocalState();
   const now = new Date().toISOString();
   const localId = makeId('item');
@@ -321,15 +321,15 @@ export async function createSavedPayload(payload, annotation) {
       updatedAt: now,
       payload,
       ...(annotation !== undefined ? { annotation } : {}),
-      tags: [],
+      tags,
       _localId: localId,
     }),
     'create',
   );
 }
 
-export function createSavedItem(text) {
-  return createSavedPayload({ text });
+export function createSavedItem(text, tags = []) {
+  return createSavedPayload({ text }, undefined, tags);
 }
 
 export async function updateSavedItem(item, changes) {

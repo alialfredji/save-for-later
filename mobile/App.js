@@ -1220,6 +1220,9 @@ const EditorScreen = forwardRef(function EditorScreen(
   const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
+  const [tags, setTags] = useState([]);
+  const [addingTag, setAddingTag] = useState(false);
+  const [tagText, setTagText] = useState('');
   const initialImages = item?.payload?.media || [];
   const [images, setImages] = useState(initialImages);
   const [selection, setSelection] = useState({
@@ -1250,6 +1253,18 @@ const EditorScreen = forwardRef(function EditorScreen(
   const updateText = (value) => {
     textRef.current = value;
     setText(value);
+  };
+
+  const addTag = () => {
+    const tag = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+    if (
+      tag &&
+      !tags.some((current) => current.toLowerCase() === tag.toLowerCase())
+    ) {
+      setTags((current) => [...current, tag]);
+    }
+    setTagText('');
+    setAddingTag(false);
   };
 
   const updateSelection = (nextSelection) => {
@@ -1580,6 +1595,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   function closeWithDirtyCheck() {
     if (
       textRef.current === initialText &&
+      tags.length === 0 &&
+      !tagText.trim() &&
       images.length === initialImages.length &&
       images.every((entry, index) => entry.id === initialImages[index].id)
     ) {
@@ -1624,6 +1641,12 @@ const EditorScreen = forwardRef(function EditorScreen(
 
     setSaving(true);
     try {
+      const pendingTag = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+      const savedTags =
+        pendingTag &&
+        !tags.some((tag) => tag.toLowerCase() === pendingTag.toLowerCase())
+          ? [...tags, pendingTag]
+          : tags;
       const media = [];
       for (const [index, image] of images.entries()) {
         if (image.asset) {
@@ -1646,10 +1669,14 @@ const EditorScreen = forwardRef(function EditorScreen(
             ...(!isComment ? { payload: { ...item.payload, media } } : {}),
           })
         : manualCapture
-          ? await createSavedPayload(manualCapture)
+          ? await createSavedPayload(manualCapture, undefined, savedTags)
           : media.length
-            ? await createSavedPayload({ schemaVersion: 1, media }, text)
-            : await createSavedItem(text);
+            ? await createSavedPayload(
+                { schemaVersion: 1, media },
+                text,
+                savedTags,
+              )
+            : await createSavedItem(text, savedTags);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
@@ -1712,6 +1739,99 @@ const EditorScreen = forwardRef(function EditorScreen(
             </Text>
           </Pressable>
         </View>
+
+        {!item && (
+          <View style={styles.tagArea}>
+            <ScrollView
+              horizontal
+              keyboardShouldPersistTaps="handled"
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.tagRow}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Add tag"
+                onPress={() => setAddingTag(true)}
+                style={({ pressed }) => [
+                  styles.addTagButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons color="#52524f" name="add" size={18} />
+              </Pressable>
+              {tags.map((tag) => (
+                <Pressable
+                  key={tag}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${tag} tag`}
+                  onPress={() =>
+                    setTags((current) =>
+                      current.filter((entry) => entry !== tag),
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.tagChip,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Text numberOfLines={1} style={styles.tagChipText}>
+                    #{tag}
+                  </Text>
+                  <Ionicons color="#777773" name="close" size={14} />
+                </Pressable>
+              ))}
+            </ScrollView>
+            {addingTag && (
+              <View style={styles.tagInputRow}>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoFocus
+                  maxLength={32}
+                  onChangeText={setTagText}
+                  onSubmitEditing={addTag}
+                  placeholder="Tag name"
+                  placeholderTextColor="#a3a3a0"
+                  returnKeyType="done"
+                  style={styles.tagInput}
+                  value={tagText}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel adding tag"
+                  hitSlop={8}
+                  onPress={() => {
+                    setAddingTag(false);
+                    setTagText('');
+                  }}
+                  style={({ pressed }) => [
+                    styles.smallIconButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Ionicons color="#777773" name="close" size={19} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Save tag"
+                  disabled={!tagText.trim()}
+                  hitSlop={8}
+                  onPress={addTag}
+                  style={({ pressed }) => [
+                    styles.smallIconButton,
+                    pressed && styles.buttonPressed,
+                  ]}
+                >
+                  <Ionicons
+                    color={!tagText.trim() ? '#b5b5b1' : '#333330'}
+                    name="checkmark"
+                    size={20}
+                  />
+                </Pressable>
+              </View>
+            )}
+          </View>
+        )}
 
         <TextInput
           ref={inputRef}
