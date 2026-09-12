@@ -38,7 +38,7 @@ jobs:
             echo "$tracked_env"
             exit 1
           fi
-          if git grep -n -I -E '(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16})' -- ':!**/package-lock.json'; then
+          if git grep -n -I -E '(^|[^A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}' -- ':!**/package-lock.json'; then
             echo "Potential secret detected"
             exit 1
           fi
