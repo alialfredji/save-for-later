@@ -122,7 +122,9 @@ export async function savedItemRoutes(app: FastifyInstance, db: Database) {
       await client.query('BEGIN');
       const updated = await client.query(
         `UPDATE saved_items SET process_status = 'pending',
-         payload = jsonb_set(payload, '{processing,attempts}', to_jsonb(COALESCE((payload #>> '{processing,attempts}')::int, 0) + 1), true),
+         payload = CASE WHEN item_type = 'link' THEN jsonb_set(payload, '{processing}',
+           jsonb_build_object('processorVersion', 1, 'attempts', 0, 'issues', '[]'::jsonb), true)
+           ELSE jsonb_set(payload, '{processing,attempts}', to_jsonb(COALESCE((payload #>> '{processing,attempts}')::int, 0) + 1), true) END,
          updated_at = now() WHERE id = $1 AND process_status IN ('partial', 'failed') RETURNING *`, [id],
       );
       if (!updated.rows[0]) {

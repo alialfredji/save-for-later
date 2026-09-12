@@ -88,6 +88,23 @@ function canHandleCaptureUrl(url) {
   return canHandleYouTubeUrl(url) || Boolean(adapterForUrl(url));
 }
 
+export function parseCaptureUrl(value) {
+  const match = String(value || '').match(/https:\/\/[^\s]+/i);
+  if (!match) return null;
+  const candidate = match[0].replace(/[),.;\]}]+$/g, '');
+  try {
+    const url = new URL(candidate);
+    return url.protocol === 'https:' &&
+      !url.username &&
+      !url.password &&
+      !url.port
+      ? candidate
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 const EXTRACTOR_VERSION = 'youtube-v1';
 
 function now() {
@@ -139,12 +156,17 @@ export function prepareCapturePayload(payload) {
 }
 
 export function buildManualCapture(value) {
-  const submittedUrl = String(value || '').trim();
-  if (!canHandleCaptureUrl(submittedUrl)) {
+  const submittedUrl = parseCaptureUrl(value);
+  if (!submittedUrl) {
     return null;
   }
   const capturedAt = now();
-  const source = adapterForUrl(submittedUrl)?.source || 'YouTube';
+  const source =
+    adapterForUrl(submittedUrl)?.source ||
+    (canHandleYouTubeUrl(submittedUrl) ? 'YouTube' : 'Web');
+  const annotation = String(value || '')
+    .replace(submittedUrl, '')
+    .trim();
   return prepareCapturePayload({
     kind: 'share_capture',
     version: 2,
@@ -152,6 +174,7 @@ export function buildManualCapture(value) {
     source,
     captured_at: capturedAt,
     submitted_url: submittedUrl,
+    comment: annotation,
     capture: {
       submitted_url: submittedUrl,
       captured_at: capturedAt,

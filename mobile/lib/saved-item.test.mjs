@@ -51,7 +51,8 @@ test('maps provider output to bounded canonical payload', () => {
       },
     ],
   });
-  assert.equal(payload.content.text, 'Title\n\nBody');
+  assert.equal(payload.content.title, 'Title');
+  assert.equal(payload.content.text, 'Body');
   assert.equal(payload.engagement.saves, 3);
   assert.equal(payload.media.length, MAX_MEDIA);
   assert.equal(payload.links[0].url, 'https://example.com/story');

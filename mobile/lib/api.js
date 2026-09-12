@@ -75,11 +75,15 @@ export async function createSavedItem(item, idempotencyKey) {
 }
 
 export async function updateSavedItem(item, changes) {
+  const body =
+    item.itemType === 'link'
+      ? { annotation: item.annotation, tags: item.tags }
+      : writableSavedItem({ ...item, ...changes });
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(item.id)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(writableSavedItem({ ...item, ...changes })),
+      body: JSON.stringify(body),
     },
   );
   return result.item;
@@ -94,7 +98,7 @@ export async function deleteSavedItem(id) {
 export async function retryProcessing(id) {
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(id)}/process/retry`,
-    { method: 'POST' },
+    { method: 'POST', body: '{}' },
   );
   return result.item;
 }

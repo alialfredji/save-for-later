@@ -84,6 +84,7 @@ import {
   getApiConfig,
   saveApiConfig,
   transcribeAudio,
+  retryProcessing,
   uploadImage,
   webStoredImageUrl,
 } from './lib/api';
@@ -245,20 +246,38 @@ function notePresentation(item) {
   const isCapture = item.itemType !== 'note';
   const sourceText = sourceContent.text?.trim() || '';
   const firstLineBreak = (isCapture ? sourceText : fallbackText).indexOf('\n');
+  let linkSite = null;
+  try {
+    linkSite = item.sourceUrl ? new URL(item.sourceUrl).hostname : null;
+  } catch {
+    /* Keep saved content visible. */
+  }
   const title = isCapture
-    ? sourceText.split('\n')[0]?.trim() || item.platform || 'Saved link'
+    ? sourceContent.title ||
+      sourceText.split('\n')[0]?.trim() ||
+      linkSite ||
+      item.platform ||
+      'Saved link'
     : (firstLineBreak === -1
         ? fallbackText
         : fallbackText.slice(0, firstLineBreak).trim()) || 'Untitled';
   const body = isCapture
-    ? firstLineBreak === -1
-      ? item.canonicalUrl || item.sourceUrl || ''
-      : sourceText.slice(firstLineBreak + 1).trim()
+    ? sourceContent.description ||
+      (item.itemType === 'link'
+        ? sourceText
+        : firstLineBreak === -1
+          ? item.canonicalUrl || item.sourceUrl || ''
+          : sourceText.slice(firstLineBreak + 1).trim())
     : firstLineBreak === -1
       ? ''
       : fallbackText.slice(firstLineBreak + 1).trim();
 
-  return { body, isCapture, source: item.platform, title };
+  return {
+    body,
+    isCapture,
+    source: sourceContent.siteName || item.platform || linkSite,
+    title,
+  };
 }
 
 function captureUrl(payload) {
@@ -340,6 +359,12 @@ function NativePage({ children, onBack }) {
 
 function NotePreview({ item, onPress }) {
   const { body, source, title } = notePresentation(item);
+  const preview =
+    item.itemType === 'link'
+      ? item.payload?.media?.find(
+          (entry) => entry.type === 'image' && entry.storagePath,
+        )
+      : null;
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
   const syncFailed = item._syncStatus === 'failed';
@@ -357,16 +382,23 @@ function NotePreview({ item, onPress }) {
     >
       <View style={styles.noteTopLine}>
         <View style={styles.noteCopy}>
-          {source && <Text style={styles.noteSource}>{source}</Text>}
+          {Boolean(source) && <Text style={styles.noteSource}>{source}</Text>}
           <Text style={styles.noteTitle} numberOfLines={2}>
             {title}
           </Text>
-          {body && body !== title && (
+          {Boolean(body) && body !== title && (
             <Text style={styles.noteText} numberOfLines={2}>
               {body}
             </Text>
           )}
         </View>
+        {preview && (
+          <MediaImage
+            accessibilityLabel={preview.altText || 'Link preview'}
+            storagePath={preview.storagePath}
+            style={styles.linkPreview}
+          />
+        )}
         <Ionicons color="#b0b0ac" name="chevron-forward" size={17} />
       </View>
       {enrichmentState && (
@@ -836,7 +868,7 @@ function DetailScreen({
   const tags = item.tags || [];
   const { body, isCapture, source, title } = notePresentation(item);
   const comment = item.annotation?.trim() || '';
-  const url = isCapture ? captureUrl(item.payload) : null;
+  const url = isCapture ? item.sourceUrl || captureUrl(item.payload) : null;
 
   const saveTags = async (nextTags) => {
     setSavingTag(true);
@@ -906,22 +938,26 @@ function DetailScreen({
   };
 
   const confirmDelete = () => {
-    Alert.alert('Delete note?', 'This note will be permanently deleted.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await deleteSavedItem(item);
-            successHaptic();
-            onDelete(item._localId);
-          } catch (deleteError) {
-            Alert.alert('Could not delete', deleteError.message);
-          }
+    Alert.alert(
+      `Delete ${isCapture ? 'link' : 'note'}?`,
+      `This ${isCapture ? 'link' : 'note'} will be permanently deleted.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteSavedItem(item);
+              successHaptic();
+              onDelete(item._localId);
+            } catch (deleteError) {
+              Alert.alert('Could not delete', deleteError.message);
+            }
+          },
         },
-      },
-    ]);
+      ],
+    );
   };
 
   return (
@@ -942,7 +978,7 @@ function DetailScreen({
         >
           <Ionicons color="#333330" name="chevron-back" size={24} />
         </Pressable>
-        <Text style={styles.detailTitle}>Note</Text>
+        <Text style={styles.detailTitle}>{isCapture ? 'Link' : 'Note'}</Text>
         <View style={styles.detailActions}>
           {!isCapture && (
             <Pressable
@@ -960,7 +996,7 @@ function DetailScreen({
           )}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Delete note"
+            accessibilityLabel={isCapture ? 'Delete link' : 'Delete note'}
             hitSlop={8}
             onPress={confirmDelete}
             style={({ pressed }) => [
@@ -1110,18 +1146,31 @@ function DetailScreen({
             {body}
           </Text>
         ) : null}
-        {item.processStatus === 'failed' && (
-          <Pressable
-            accessibilityRole="button"
-            onPress={onRetry}
-            style={({ pressed }) => [
-              styles.retryButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Text style={styles.retryButtonText}>Retry captured context</Text>
-          </Pressable>
+        {item.itemType === 'link' && item.payload?.content?.text && (
+          <Text selectable style={styles.detailText}>
+            {item.payload.content.text}
+          </Text>
         )}
+        {item.payload?.processing?.issues?.map((issue, index) => (
+          <Text key={`${issue.code}-${index}`} style={styles.syncErrorText}>
+            {issue.message}
+          </Text>
+        ))}
+        {['failed', 'partial'].includes(item.processStatus) &&
+          item.payload?.processing?.issues?.some(
+            (issue) => issue.retryable,
+          ) && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onRetry}
+              style={({ pressed }) => [
+                styles.retryButton,
+                pressed && styles.buttonPressed,
+              ]}
+            >
+              <Text style={styles.retryButtonText}>Retry captured context</Text>
+            </Pressable>
+          )}
         <CapturedContext item={item} onRetryTranscript={onRetryTranscript} />
         {isCapture && (
           <View style={styles.commentSection}>
@@ -2025,6 +2074,20 @@ export default function App() {
   }, [items]);
 
   useEffect(() => {
+    if (
+      !items.some(
+        (item) =>
+          item.itemType === 'link' &&
+          ['pending', 'processing'].includes(item.processStatus) &&
+          item._syncStatus === 'synced',
+      )
+    )
+      return undefined;
+    const timer = setInterval(() => refreshSavedItems().catch(() => {}), 5000);
+    return () => clearInterval(timer);
+  }, [items]);
+
+  useEffect(() => {
     if (Platform.OS === 'ios') {
       processVideoJobs(items, updateSavedItem).catch(() => {});
     }
@@ -2065,6 +2128,11 @@ export default function App() {
 
   const retryEnrichment = async (item) => {
     try {
+      if (item.itemType === 'link') {
+        await retryProcessing(item.id);
+        await refreshSavedItems();
+        return;
+      }
       const identity = buildManualCapture(item.sourceUrl)?.identity;
       const updatedItem = await updateSavedItem(item, {
         processStatus: 'pending',
@@ -2080,6 +2148,7 @@ export default function App() {
       });
       replaceItem(updatedItem);
     } catch (retryError) {
+      setError(`Could not retry: ${retryError.message}`);
       Alert.alert('Could not retry', retryError.message);
     }
   };
@@ -2268,6 +2337,12 @@ const styles = StyleSheet.create({
   },
   noteCopy: {
     flex: 1,
+  },
+  linkPreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+    backgroundColor: '#eeeeeb',
   },
   noteSource: {
     color: '#777773',
