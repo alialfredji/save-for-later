@@ -488,7 +488,9 @@ function HomeScreen({
   onAdd,
   onOpen,
   onRefresh,
+  onScrollOffset,
   onSettings,
+  scrollOffset,
 }) {
   return (
     <SafeAreaView
@@ -531,6 +533,7 @@ function HomeScreen({
         </View>
       ) : (
         <FlatList
+          contentOffset={{ x: 0, y: scrollOffset }}
           data={items}
           keyExtractor={(item) => item._localId}
           renderItem={({ item }) => (
@@ -541,6 +544,10 @@ function HomeScreen({
           }
           refreshing={loading}
           onRefresh={onRefresh}
+          onScroll={({ nativeEvent }) =>
+            onScrollOffset(nativeEvent.contentOffset.y)
+          }
+          scrollEventThrottle={16}
           ListEmptyComponent={
             <View style={styles.emptyState}>
               <Text style={styles.emptyTitle}>
@@ -1450,6 +1457,7 @@ function EditorToolbar({
 
 export default function App() {
   const editorRef = useRef(null);
+  const homeScrollOffsetRef = useRef(0);
   const [screen, setScreen] = useState('home');
   const [editorSession, setEditorSession] = useState(0);
   const [apiConfig, setApiConfig] = useState({ apiUrl: '', token: '' });
@@ -1731,7 +1739,25 @@ export default function App() {
   return (
     <KeyboardProvider>
       <SafeAreaProvider>
-        <View style={styles.appStack}>
+        {selectedItem ? (
+          <NativePage onBack={closeItem}>
+            {(close) => (
+              <NoteDetailScreen
+                item={selectedItem}
+                onBack={close}
+                onDelete={deleteItem}
+                onEdit={() => {
+                  impactHaptic();
+                  setEditorSession((current) => current + 1);
+                  setScreen('editor');
+                }}
+                onRetry={() => retryEnrichment(selectedItem)}
+                onRetryTranscript={() => retryTranscript(selectedItem)}
+                onUpdate={replaceItem}
+              />
+            )}
+          </NativePage>
+        ) : (
           <HomeScreen
             items={items}
             loading={loading}
@@ -1739,30 +1765,13 @@ export default function App() {
             onAdd={addItem}
             onOpen={openItem}
             onRefresh={loadItems}
+            onScrollOffset={(offset) => {
+              homeScrollOffsetRef.current = offset;
+            }}
             onSettings={() => setScreen('settings')}
+            scrollOffset={homeScrollOffsetRef.current}
           />
-          {selectedItem ? (
-            <View style={styles.pageOverlay}>
-              <NativePage onBack={closeItem}>
-                {(close) => (
-                  <NoteDetailScreen
-                    item={selectedItem}
-                    onBack={close}
-                    onDelete={deleteItem}
-                    onEdit={() => {
-                      impactHaptic();
-                      setEditorSession((current) => current + 1);
-                      setScreen('editor');
-                    }}
-                    onRetry={() => retryEnrichment(selectedItem)}
-                    onRetryTranscript={() => retryTranscript(selectedItem)}
-                    onUpdate={replaceItem}
-                  />
-                )}
-              </NativePage>
-            </View>
-          ) : null}
-        </View>
+        )}
         <Modal
           allowSwipeDismissal={false}
           animationType="slide"
@@ -1809,8 +1818,6 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  appStack: { flex: 1 },
-  pageOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
   nativePage: {
     flex: 1,
     backgroundColor: '#f7f7f5',
