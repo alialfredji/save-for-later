@@ -51,3 +51,9 @@ test('accepts local video transcription jobs and rejects extra error fields', ()
 test('uses a conflict for an explicit unsupported schema version', () => {
   assert.throws(() => parsePayload({ schemaVersion: 2 }), (error) => error instanceof ApiError && error.statusCode === 409);
 });
+
+test('accepts canonical Substack article fields and rejects provider internals', () => {
+  const payload = { schemaVersion: 1, content: { kind: 'article', title: 'A public post', description: 'Summary', siteName: 'The Publication', text: 'Public body' }, media: [{ id: 'cover', type: 'image', position: 0, sourceUrl: 'https://substack-post-media.s3.amazonaws.com/public/images/cover.jpg' }] };
+  assert.equal(createSavedItemSchema.parse({ ...base, platform: 'substack', payload }).payload.content?.kind, 'article');
+  assert.throws(() => parsePayload({ ...payload, content: { ...payload.content, muxPlaybackId: 'private' } }));
+});

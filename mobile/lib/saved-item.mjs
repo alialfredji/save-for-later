@@ -225,18 +225,19 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
   const issues = [];
   for (const warning of result.warnings || []) {
     issues.push({
-      stage: 'extraction',
-      code: 'PUBLIC_DATA_LIMITED',
-      message: String(warning),
-      retryable: true,
+      stage: warning.stage || 'extraction',
+      code: warning.code || 'PUBLIC_DATA_LIMITED',
+      message: String(warning.message || warning),
+      retryable: warning.retryable ?? true,
     });
   }
 
-  return compact({
+  const payload = compact({
     schemaVersion: 1,
     content:
-      contentText || title
+      contentText || content.kind || title
         ? compact({
+            kind: text(content.kind),
             text: contentText,
             title,
             description: text(content.description),
@@ -270,6 +271,21 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
       issues,
     },
   });
+  if ((result.warnings || []).some((warning) => warning.retryable)) {
+    if (!payload.content?.text && previous.content?.text)
+      payload.content = previous.content;
+    for (const key of [
+      'content',
+      'author',
+      'engagement',
+      'media',
+      'comments',
+      'links',
+    ]) {
+      if (!payload[key] && previous[key]) payload[key] = previous[key];
+    }
+  }
+  return payload;
 }
 
 export function normalizeSavedItem(input) {

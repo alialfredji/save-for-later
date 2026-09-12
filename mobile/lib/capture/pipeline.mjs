@@ -28,6 +28,11 @@ import {
   enrichTwitterUrl,
   identifyTwitterUrl,
 } from './twitter/index.mjs';
+import {
+  canHandleSubstackUrl,
+  enrichSubstackUrl,
+  identifySubstackUrl,
+} from './substack/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
 import {
   canHandleRedditUrl,
@@ -45,6 +50,18 @@ const adapters = [
     canHandle: canHandleRedditUrl,
     identify: identifyRedditUrl,
     enrich: enrichRedditUrl,
+  },
+  {
+    platform: 'substack',
+    source: 'Substack',
+    version: 'substack-v1',
+    canHandle: canHandleSubstackUrl,
+    identify: identifySubstackUrl,
+    enrich: (url, options) =>
+      enrichSubstackUrl(url, {
+        ...options,
+        fetchImpl: options?.substackFetchImpl || options?.fetchImpl,
+      }),
   },
   {
     platform: 'instagram',

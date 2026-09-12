@@ -43,6 +43,7 @@
     "test:twitter:live": "node scripts/test-twitter-links.mjs",
     "test:reddit:live": "node scripts/test-reddit-links.mjs",
     "web:local-proxy": "node scripts/local-web-proxy.mjs",
+    "test:substack:live": "node scripts/test-substack-links.mjs",
     "test:raw:live": "node scripts/test-raw-extractions-links.mjs",
     "web": "expo start --web",
     "lint": "expo lint --max-warnings 0",
