@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
+import cors from '@fastify/cors';
 import type { Config } from './config.js';
 import type { Database } from './db.js';
 import { createAuthHook } from './auth.js';
@@ -19,6 +20,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     requestTimeout: 70_000,
   });
   installErrorHandler(app);
+  if (config.webOrigin) await app.register(cors, { origin: config.webOrigin });
   await app.register(rateLimit, { global: true, max: 120, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { files: 1, fileSize: 25 * 1024 * 1024, fields: 0 } });
   await app.register(healthRoutes);

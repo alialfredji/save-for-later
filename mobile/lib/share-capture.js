@@ -1,4 +1,4 @@
-import { prepareCapturePayload } from './capture/pipeline.mjs';
+import { parseCaptureUrl, prepareCapturePayload } from './capture/pipeline.mjs';
 
 const sourceMatchers = [
   [
@@ -22,10 +22,8 @@ function findUrl(payloads) {
         continue;
       }
 
-      const match = value.match(/https?:\/\/[^\s]+/i);
-      if (match) {
-        return match[0].replace(/[),.;\]}]+$/g, '');
-      }
+      const url = parseCaptureUrl(value);
+      if (url) return url;
     }
   }
 
@@ -65,6 +63,12 @@ export function buildShareCapture({
   error,
 }) {
   const url = findUrl([...sharedPayloads, ...resolvedSharedPayloads]);
+  if (!url) {
+    const sharedText = [...sharedPayloads, ...resolvedSharedPayloads]
+      .map((payload) => payload?.value)
+      .find((value) => typeof value === 'string' && value.trim());
+    return { text: sharedText || '' };
+  }
   const source = inferSource(url);
   const capturedAt = new Date().toISOString();
 

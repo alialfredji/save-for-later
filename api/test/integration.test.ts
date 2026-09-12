@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test';
 import { buildApp } from '../src/app.js';
 import { createDatabase, type Database } from '../src/db.js';
 import type { FastifyInstance } from 'fastify';
+import { processOneWebLink } from '../src/web/worker.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const integration = url ? test : test.skip;
@@ -72,6 +73,36 @@ integration('rejects invalid payloads and unsupported contract versions', async 
   assert.equal(unknown.statusCode, 400);
   const version = await app.inject({ method: 'POST', url: '/v1/saved-items', headers: { ...headers, 'idempotency-key': 'invalid-2' }, payload: { itemType: 'note', payload: { schemaVersion: 2 } } });
   assert.equal(version.statusCode, 409);
+});
+
+integration('generic link saves first, extracts later, and preserves annotation and source URL', async () => {
+  const sourceUrl = 'https://example.com/start?utm_source=share';
+  const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'generic-link-1' };
+  const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers,
+    payload: { itemType: 'link', platform: null, sourceUrl, canonicalUrl: null, processStatus: 'pending', annotation: 'My note', payload: { schemaVersion: 1 }, tags: ['read'] } });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  assert.equal(created.json().item.payload.content, undefined);
+  const edited = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers, payload: { annotation: 'Updated note' } });
+  assert.equal(edited.statusCode, 200, edited.body);
+  assert.equal(await processOneWebLink(db, async () => ({
+    finalUrl: 'https://example.com/final', contentType: 'text/html', status: 200,
+    body: Buffer.from('<html><head><title>Example article</title><link rel="canonical" href="/clean"></head><body><article><p>Readable body</p></article></body></html>'), bytes: 150,
+  })), true);
+  const result = await app.inject({ method: 'GET', url: '/v1/saved-items', headers });
+  const item = result.json().items.find((entry: { id: string }) => entry.id === id);
+  assert.equal(item.sourceUrl, sourceUrl);
+  assert.equal(item.canonicalUrl, 'https://example.com/clean');
+  assert.equal(item.platform, null);
+  assert.equal(item.annotation, 'Updated note');
+  assert.deepEqual(item.tags, ['read']);
+  assert.equal(item.processStatus, 'complete');
+  assert.equal(item.payload.content.title, 'Example article');
+  assert.match(item.payload.content.text, /Readable body/);
+  const replay = await app.inject({ method: 'POST', url: '/v1/saved-items', headers,
+    payload: { itemType: 'link', platform: null, sourceUrl, canonicalUrl: null, processStatus: 'pending', annotation: 'My note', payload: { schemaVersion: 1 }, tags: ['read'] } });
+  assert.equal(replay.statusCode, 200);
+  assert.equal(replay.json().item.id, id);
 });
 
 integration('serves only authenticated files inside MEDIA_ROOT', async () => {

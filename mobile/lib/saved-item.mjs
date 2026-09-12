@@ -138,9 +138,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
   const content = result.content || {};
   const body = text(content.text || content.body);
   const title = text(content.title);
-  const contentText = [title, body && body !== title ? body : null]
-    .filter(Boolean)
-    .join('\n\n');
+  const contentText = body && body !== title ? body : undefined;
   const media = (result.media || []).slice(0, MAX_MEDIA).map(mediaEntry);
 
   if (result.transcript?.text && media.length) {
@@ -168,13 +166,17 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
 
   return compact({
     schemaVersion: 1,
-    content: contentText
-      ? compact({
-          text: contentText,
-          createdAt: isoDate(content.createdAt || content.publishedAt),
-          language: text(content.language),
-        })
-      : undefined,
+    content:
+      contentText || title
+        ? compact({
+            text: contentText,
+            title,
+            description: text(content.description),
+            siteName: text(content.siteName),
+            createdAt: isoDate(content.createdAt || content.publishedAt),
+            language: text(content.language),
+          })
+        : undefined,
     author:
       content.author || content.authorHandle
         ? compact({
@@ -224,12 +226,16 @@ export function normalizeSavedItem(input) {
         : itemType !== 'note'
           ? 'pending'
           : 'complete';
+  const isGenericCapture =
+    legacy.kind === 'share_capture' && sourceUrl && !identity.platform;
   const canonicalPayload =
     legacy.schemaVersion === 1
       ? legacy
-      : itemType !== 'note'
-        ? canonicalPayloadFromExtraction(legacy, {})
-        : { schemaVersion: 1 };
+      : isGenericCapture
+        ? { schemaVersion: 1 }
+        : itemType !== 'note'
+          ? canonicalPayloadFromExtraction(legacy, {})
+          : { schemaVersion: 1 };
   const annotation =
     text(
       input.annotation ?? (itemType === 'note' ? legacy.text : legacy.comment),
@@ -251,9 +257,9 @@ export function normalizeSavedItem(input) {
     itemType,
     platform: itemType === 'social' ? platform : null,
     sourceUrl,
-    canonicalUrl: text(
-      input.canonicalUrl || identity.canonicalUrl || sourceUrl,
-    ),
+    canonicalUrl: isGenericCapture
+      ? null
+      : text(input.canonicalUrl || identity.canonicalUrl || sourceUrl),
     platformItemId: text(
       input.platformItemId || identity.platformItemId || identity.objectId,
     ),

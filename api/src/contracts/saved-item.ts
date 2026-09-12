@@ -52,7 +52,10 @@ const commentSchema = z.object({
 
 export const payloadSchema = z.object({
   schemaVersion: z.literal(1),
-  content: z.object({ text: boundedString.optional(), createdAt: isoDate.nullable().optional(), language: nullableString(64) }).strict().optional(),
+  content: z.object({
+    title: nullableString(10_000), description: nullableString(50_000), text: boundedString.optional(),
+    siteName: nullableString(2_000), createdAt: isoDate.nullable().optional(), language: nullableString(64),
+  }).strict().optional(),
   author: authorSchema.optional(),
   engagement: z.object({
     views: z.number().int().nonnegative().nullable().optional(),
@@ -82,6 +85,7 @@ export const payloadSchema = z.object({
     processorVersion: z.number().int().positive(),
     attempts: z.number().int().nonnegative(),
     lastAttemptAt: isoDate.nullable().optional(),
+    methods: z.array(z.string().min(1).max(64)).max(10).optional(),
     issues: z.array(z.object({
       stage: z.string().min(1).max(128),
       code: z.string().min(1).max(128),
@@ -118,6 +122,13 @@ const createSavedItemObjectSchema = savedItemObjectSchema.extend({
 export const createSavedItemSchema = createSavedItemObjectSchema.superRefine((item, context) => {
   if (item.itemType === 'social' && !item.platform) context.addIssue({ code: 'custom', path: ['platform'], message: 'Social items require a platform' });
   if (item.itemType !== 'note' && !item.sourceUrl) context.addIssue({ code: 'custom', path: ['sourceUrl'], message: 'Link and social items require a source URL' });
+  if (item.itemType === 'link') {
+    try {
+      const url = new URL(item.sourceUrl || '');
+      if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error();
+    } catch { context.addIssue({ code: 'custom', path: ['sourceUrl'], message: 'Links require a public HTTPS URL without credentials or custom ports' }); }
+    if (item.platform) context.addIssue({ code: 'custom', path: ['platform'], message: 'Generic links cannot have a platform' });
+  }
 });
 
 export const patchSavedItemSchema = savedItemObjectSchema.partial().strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required');
