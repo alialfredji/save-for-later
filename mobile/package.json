@@ -40,6 +40,8 @@
     "test:linkedin:live": "node scripts/test-linkedin-links.mjs",
     "test:threads:live": "node scripts/test-threads-links.mjs",
     "test:twitter:live": "node scripts/test-twitter-links.mjs",
+    "test:reddit:live": "node scripts/test-reddit-links.mjs",
+    "web:local-proxy": "node scripts/local-web-proxy.mjs",
     "web": "expo start --web",
     "lint": "expo lint --max-warnings 0",
     "lint:fix": "expo lint --fix",

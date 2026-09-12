@@ -9,6 +9,7 @@ import { healthRoutes } from './routes/health.js';
 import { savedItemRoutes } from './routes/saved-items.js';
 import { transcriptionRoutes } from './routes/transcriptions.js';
 import { fileRoutes } from './routes/files.js';
+import { redditCaptureRoutes } from './routes/reddit-capture.js';
 
 export type AppOptions = { config: Config; db: Database; logger?: boolean; fetcher?: typeof fetch };
 
@@ -27,6 +28,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     await savedItemRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
     await fileRoutes(v1, config.mediaRoot);
+    await redditCaptureRoutes(v1, config.reddit || { enabled: false }, fetcher);
   }, { prefix: '/v1' });
   return app;
 }

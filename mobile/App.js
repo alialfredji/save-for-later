@@ -70,6 +70,7 @@ import {
 import { buildShareCapture } from './lib/share-capture';
 import {
   authenticatedFileSource,
+  captureReddit,
   checkApiConnection,
   getApiConfig,
   saveApiConfig,
@@ -196,12 +197,7 @@ function notePresentation(item) {
   return { body, isCapture, source: item.platform, title };
 }
 
-function captureUrl(payload) {
-  const value =
-    payload?.resolved_url ||
-    payload?.capture?.submitted_url ||
-    payload?.submitted_url;
-
+function captureUrl(value) {
   try {
     const url = new URL(value);
     return ['http:', 'https:'].includes(url.protocol) ? url.toString() : null;
@@ -489,8 +485,9 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           value={token}
         />
         <Text style={styles.emptyBody}>
-          The token is stored in the device keychain and is never bundled in the
-          app.
+          {Platform.OS === 'web'
+            ? 'The token stays in this browser tab and is cleared on reload.'
+            : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
       </View>
     </SafeAreaView>
@@ -509,11 +506,12 @@ function CapturedContext({ item }) {
     .filter((entry) => entry?.text);
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
+  const commentDepths = new Map();
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
-    comments.length === 0 &&
+    !payload.comments &&
     links.length === 0
   ) {
     return null;
@@ -562,18 +560,31 @@ function CapturedContext({ item }) {
         </View>
       ))}
 
-      {comments.length > 0 && (
+      {payload.comments && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Comments</Text>
-          {comments.map((comment, index) => (
-            <Text
-              key={`${comment.id || 'comment'}-${index}`}
-              selectable
-              style={styles.relationText}
-            >
-              {comment.text || ''}
-            </Text>
-          ))}
+          <Text style={styles.contextLabel}>
+            Comments · {payload.comments.capturedCount}
+            {payload.comments.reportedCount != null
+              ? ` of ${payload.comments.reportedCount} reported`
+              : ''}
+            {payload.comments.truncated ? ' · Partial' : ''}
+          </Text>
+          {comments.map((comment, index) => {
+            const depth = comment.parentId
+              ? Math.min(3, (commentDepths.get(comment.parentId) || 0) + 1)
+              : 0;
+            if (comment.id) commentDepths.set(comment.id, depth);
+            return (
+              <Text
+                key={`${comment.id || 'comment'}-${index}`}
+                selectable
+                style={[styles.relationText, { marginLeft: depth * 12 }]}
+              >
+                {comment.author?.name ? `${comment.author.name}: ` : ''}
+                {comment.text || ''}
+              </Text>
+            );
+          })}
         </View>
       )}
       {links.length > 0 && (
@@ -610,7 +621,7 @@ function DetailScreen({
   const tags = item.tags || [];
   const { body, isCapture, source, title } = notePresentation(item);
   const comment = item.annotation?.trim() || '';
-  const url = isCapture ? captureUrl(item.payload) : null;
+  const url = isCapture ? captureUrl(item.sourceUrl) : null;
 
   const saveTags = async (nextTags) => {
     setSavingTag(true);
@@ -878,13 +889,21 @@ function DetailScreen({
           </View>
         )}
         {source && <Text style={styles.detailSource}>{source}</Text>}
+        {item.payload?.author?.name && (
+          <Text style={styles.detailSource}>By {item.payload.author.name}</Text>
+        )}
+        {item.payload?.engagement?.score != null && (
+          <Text style={styles.detailSource}>
+            Score {item.payload.engagement.score}
+          </Text>
+        )}
         {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
         {body ? (
           <Text selectable style={styles.detailText}>
             {body}
           </Text>
         ) : null}
-        {item.processStatus === 'failed' && (
+        {['failed', 'partial'].includes(item.processStatus) && (
           <Pressable
             accessibilityRole="button"
             onPress={onRetry}
@@ -893,9 +912,18 @@ function DetailScreen({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Text style={styles.retryButtonText}>Retry captured context</Text>
+            <Text style={styles.retryButtonText}>
+              {item.processStatus === 'partial'
+                ? 'Retry missing context'
+                : 'Retry captured context'}
+            </Text>
           </Pressable>
         )}
+        {item.payload?.processing?.issues?.map((issue, index) => (
+          <Text key={`${issue.code}-${index}`} style={styles.syncErrorText}>
+            {issue.message}
+          </Text>
+        ))}
         <CapturedContext item={item} />
         {isCapture && (
           <View style={styles.commentSection}>
@@ -1668,7 +1696,9 @@ export default function App() {
     }
 
     enrichingShareRef.current.add(item._localId);
-    runCaptureEnrichment(item, updateSavedItem)
+    runCaptureEnrichment(item, updateSavedItem, {
+      redditCapture: captureReddit,
+    })
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);
       })

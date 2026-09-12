@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { createApiClient } from './api-client.mjs';
 import { writableSavedItem } from './saved-item.mjs';
@@ -23,6 +24,15 @@ function normalizeApiUrl(value) {
 
 export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
+  if (Platform.OS === 'web') {
+    const localProxy =
+      process.env.EXPO_PUBLIC_LOCAL_API_PROXY === 'true' &&
+      /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(window.location.origin);
+    cachedConfig = localProxy
+      ? { apiUrl: window.location.origin, token: 'local-web-proxy' }
+      : { apiUrl: process.env.EXPO_PUBLIC_API_URL || '', token: '' };
+    return cachedConfig;
+  }
   const [storedUrl, token] = await Promise.all([
     SecureStore.getItemAsync(API_URL_KEY),
     SecureStore.getItemAsync(API_TOKEN_KEY),
@@ -38,6 +48,10 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
+  if (Platform.OS === 'web') {
+    cachedConfig = { apiUrl: normalizedUrl, token: cleanToken };
+    return cachedConfig;
+  }
   await Promise.all([
     SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
     SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
@@ -87,6 +101,13 @@ export async function retryProcessing(id) {
     { method: 'POST' },
   );
   return result.item;
+}
+
+export async function captureReddit(sourceUrl) {
+  return client.request('/v1/reddit/capture', {
+    method: 'POST',
+    body: JSON.stringify({ sourceUrl }),
+  });
 }
 
 export async function transcribeAudio(uri) {

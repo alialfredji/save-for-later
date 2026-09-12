@@ -29,8 +29,21 @@ import {
   identifyTwitterUrl,
 } from './twitter/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
+import {
+  canHandleRedditUrl,
+  enrichRedditUrl,
+  identifyRedditUrl,
+} from './reddit/index.mjs';
 
 const adapters = [
+  {
+    platform: 'reddit',
+    source: 'Reddit',
+    version: 'reddit-v1',
+    canHandle: canHandleRedditUrl,
+    identify: identifyRedditUrl,
+    enrich: enrichRedditUrl,
+  },
   {
     platform: 'instagram',
     source: 'Instagram',
@@ -257,7 +270,9 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
         options,
       );
       const partial = Boolean(
-        result.warnings?.length || result.transcript?.state === 'failed',
+        result.processStatus === 'partial' ||
+        result.warnings?.length ||
+        result.transcript?.state === 'failed',
       );
       return await updateItem(runningItem, {
         platform: result.identity?.platform || runningItem.platform,
@@ -270,7 +285,15 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
           result.identity?.objectId ||
           runningItem.platformItemId,
         processStatus: partial ? 'partial' : 'complete',
-        payload: canonicalPayloadFromExtraction(result, runningItem.payload),
+        payload: result.payload
+          ? {
+              ...result.payload,
+              processing: {
+                ...result.payload.processing,
+                attempts: (runningItem.payload.processing?.attempts || 0) + 1,
+              },
+            }
+          : canonicalPayloadFromExtraction(result, runningItem.payload),
         _capture: {
           ...runningItem._capture,
           state: partial ? 'partial' : 'complete',

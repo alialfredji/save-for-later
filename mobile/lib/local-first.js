@@ -41,7 +41,11 @@ function localIdFor(item) {
 }
 
 function syncedItem(item, localId = localIdFor(item)) {
-  return { ...item, _localId: localId, _syncStatus: 'synced' };
+  return {
+    ...normalizeSavedItem(item),
+    _localId: localId,
+    _syncStatus: 'synced',
+  };
 }
 
 function notify() {

@@ -206,6 +206,7 @@ Every adapter maps to the same optional keys:
 | --- | --- |
 | `views` | TikTok `playCount`, Twitter `views`, YouTube `viewCount` |
 | `likes` | TikTok `diggCount`, LinkedIn `LikeAction`, platform `likes` |
+| `score` | Ranked or voted platform score, including Reddit; may be negative and is never a like count. |
 | `comments` | TikTok `commentCount`, LinkedIn `CommentAction`, Threads `replies` |
 | `shares` | TikTok `shareCount`, explicit platform shares |
 | `reposts` | Twitter retweets, Threads reposts |
