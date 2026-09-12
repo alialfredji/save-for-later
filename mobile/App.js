@@ -9,6 +9,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import {
   AudioModule,
@@ -68,12 +69,15 @@ import {
   runCaptureEnrichment,
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
+import { MAX_MEDIA } from './lib/saved-item.mjs';
 import {
   authenticatedFileSource,
   checkApiConnection,
   getApiConfig,
   saveApiConfig,
   transcribeAudio,
+  uploadImage,
+  webStoredImageUrl,
 } from './lib/api';
 
 const EMPTY_SHARE_STATE = {
@@ -86,6 +90,59 @@ const EMPTY_SHARE_STATE = {
 };
 const useIncomingShareSafe =
   Platform.OS === 'web' ? () => EMPTY_SHARE_STATE : useIncomingShare;
+
+function showEditorError(title, message) {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+}
+
+function MediaImage({
+  storagePath,
+  sourceUrl,
+  uri,
+  accessibilityLabel,
+  style,
+}) {
+  const [webUri, setWebUri] = useState(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !storagePath || uri) return undefined;
+    let active = true;
+    let objectUrl;
+    webStoredImageUrl(storagePath)
+      .then((url) => {
+        if (active) {
+          objectUrl = url;
+          setWebUri(url);
+        } else {
+          URL.revokeObjectURL(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [storagePath, uri]);
+
+  const source = uri
+    ? { uri }
+    : Platform.OS === 'web' && storagePath
+      ? webUri
+        ? { uri: webUri }
+        : null
+      : authenticatedFileSource(storagePath, sourceUrl);
+  return source ? (
+    <Image
+      accessibilityLabel={accessibilityLabel}
+      resizeMode="contain"
+      source={source}
+      style={style}
+    />
+  ) : null;
+}
 
 function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
@@ -489,8 +546,9 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           value={token}
         />
         <Text style={styles.emptyBody}>
-          The token is stored in the device keychain and is never bundled in the
-          app.
+          {Platform.OS === 'web'
+            ? 'The token stays in this browser and is never bundled in the app.'
+            : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
       </View>
     </SafeAreaView>
@@ -499,9 +557,6 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
 
 function CapturedContext({ item }) {
   const payload = item.payload || {};
-  if (item.itemType === 'note') {
-    return null;
-  }
 
   const media = payload.media || [];
   const transcripts = media
@@ -534,17 +589,18 @@ function CapturedContext({ item }) {
                 : entry.type === 'audio'
                   ? null
                   : entry.storagePath || entry.sourceUrl) && (
-                <Image
+                <MediaImage
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
-                  resizeMode="contain"
-                  source={authenticatedFileSource(
+                  storagePath={
                     entry.type === 'video' || entry.type === 'gif'
                       ? entry.thumbnailStoragePath
-                      : entry.storagePath,
+                      : entry.storagePath
+                  }
+                  sourceUrl={
                     entry.type === 'video' || entry.type === 'gif'
                       ? entry.thumbnailSourceUrl
-                      : entry.sourceUrl,
-                  )}
+                      : entry.sourceUrl
+                  }
                   style={styles.contextImage}
                 />
               )}
@@ -945,6 +1001,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
+  const initialImages = item?.payload?.media || [];
+  const [images, setImages] = useState(initialImages);
   const [selection, setSelection] = useState({
     start: initialText.length,
     end: initialText.length,
@@ -1301,7 +1359,11 @@ const EditorScreen = forwardRef(function EditorScreen(
   };
 
   function closeWithDirtyCheck() {
-    if (textRef.current === initialText) {
+    if (
+      textRef.current === initialText &&
+      images.length === initialImages.length &&
+      images.every((entry, index) => entry.id === initialImages[index].id)
+    ) {
       onClose();
       return;
     }
@@ -1314,23 +1376,65 @@ const EditorScreen = forwardRef(function EditorScreen(
 
   useImperativeHandle(ref, () => ({ requestClose: closeEditor }));
 
+  const pickImages = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: Math.max(1, MAX_MEDIA - images.length),
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      setImages((current) => [
+        ...current,
+        ...result.assets.slice(0, MAX_MEDIA - current.length).map((asset) => ({
+          id: `image-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          type: 'image',
+          asset,
+        })),
+      ]);
+    } catch (error) {
+      showEditorError('Could not open photos', error.message);
+    }
+  };
+
   const save = async () => {
-    if ((!text.trim() && !initialText) || saving) {
+    if ((!text.trim() && !images.length) || saving) {
       return;
     }
 
     setSaving(true);
     try {
-      const manualCapture = item || isComment ? null : buildManualCapture(text);
+      const media = [];
+      for (const [index, image] of images.entries()) {
+        if (image.asset) {
+          const uploaded = await uploadImage(image.asset);
+          media.push({
+            id: image.id,
+            type: 'image',
+            storagePath: uploaded.storagePath,
+            position: index,
+          });
+        } else {
+          media.push({ ...image, position: index });
+        }
+      }
+      const manualCapture =
+        item || isComment || media.length ? null : buildManualCapture(text);
       const savedItem = item
-        ? await updateSavedItem(item, { annotation: text })
+        ? await updateSavedItem(item, {
+            annotation: text,
+            ...(!isComment ? { payload: { ...item.payload, media } } : {}),
+          })
         : manualCapture
           ? await createSavedPayload(manualCapture)
-          : await createSavedItem(text);
+          : media.length
+            ? await createSavedPayload({ schemaVersion: 1, media }, text)
+            : await createSavedItem(text);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
-      Alert.alert('Could not save', saveError.message);
+      showEditorError('Could not save', saveError.message);
     }
   };
 
@@ -1344,7 +1448,9 @@ const EditorScreen = forwardRef(function EditorScreen(
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              text === initialText ? 'Cancel' : 'Cancel with unsaved changes'
+              text === initialText && images.length === initialImages.length
+                ? 'Cancel'
+                : 'Cancel with unsaved changes'
             }
             hitSlop={10}
             disabled={
@@ -1363,7 +1469,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           <Pressable
             accessibilityRole="button"
             disabled={
-              (!text.trim() && !initialText) ||
+              (!text.trim() && !images.length) ||
               saving ||
               recordingStatus !== 'idle'
             }
@@ -1377,7 +1483,7 @@ const EditorScreen = forwardRef(function EditorScreen(
             <Text
               style={[
                 styles.saveText,
-                ((!text.trim() && !initialText) ||
+                ((!text.trim() && !images.length) ||
                   saving ||
                   recordingStatus !== 'idle') &&
                   styles.disabledText,
@@ -1410,6 +1516,36 @@ const EditorScreen = forwardRef(function EditorScreen(
           }
           style={[styles.input, styles.inputDockPadding]}
         />
+        {!isComment && images.length > 0 && (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={styles.imagePreviewRow}
+          >
+            {images.map((image) => (
+              <View key={image.id} style={styles.imagePreviewItem}>
+                <MediaImage
+                  storagePath={image.storagePath}
+                  sourceUrl={image.sourceUrl}
+                  uri={image.asset?.uri}
+                  style={styles.imagePreview}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove image"
+                  onPress={() =>
+                    setImages((current) =>
+                      current.filter((entry) => entry.id !== image.id),
+                    )
+                  }
+                  style={styles.removeImageButton}
+                >
+                  <Ionicons name="close" size={16} color="#ffffff" />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </KeyboardAvoidingView>
       <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
         <View
@@ -1475,6 +1611,9 @@ const EditorScreen = forwardRef(function EditorScreen(
               <EditorToolbar
                 recordingDisabled={false}
                 onInsertTab={insertTab}
+                onPickImage={
+                  isComment || images.length >= MAX_MEDIA ? null : pickImages
+                }
                 onRecord={chooseRecordingMode}
               />
             </View>
@@ -1485,7 +1624,12 @@ const EditorScreen = forwardRef(function EditorScreen(
   );
 });
 
-function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
+function EditorToolbar({
+  recordingDisabled,
+  onInsertTab,
+  onPickImage,
+  onRecord,
+}) {
   return (
     <>
       <View style={styles.toolbarGroup}>
@@ -1500,6 +1644,19 @@ function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
         >
           <Text style={styles.tabButtonText}>Tab</Text>
         </Pressable>
+        {onPickImage && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add image from library"
+            onPress={onPickImage}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#333330" name="image-outline" size={21} />
+          </Pressable>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Start voice transcription"
@@ -2288,6 +2445,30 @@ const styles = StyleSheet.create({
   },
   inputDockPadding: {
     paddingBottom: 88,
+  },
+  imagePreviewRow: {
+    flexGrow: 0,
+    paddingHorizontal: 18,
+    paddingBottom: 8,
+  },
+  imagePreviewItem: {
+    marginRight: 10,
+  },
+  imagePreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+  },
+  removeImageButton: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 11,
+    backgroundColor: '#333330',
   },
   keyboardDock: {
     backgroundColor: '#f0f0ee',

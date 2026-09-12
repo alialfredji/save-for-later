@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import multipart from '@fastify/multipart';
+import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import type { Config } from './config.js';
 import type { Database } from './db.js';
@@ -19,6 +20,9 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     requestTimeout: 70_000,
   });
   installErrorHandler(app);
+  await app.register(cors, {
+    origin: [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/, /^https:\/\/tunnel-\d+\.alfredji\.com$/],
+  });
   await app.register(rateLimit, { global: true, max: 120, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { files: 1, fileSize: 25 * 1024 * 1024, fields: 0 } });
   await app.register(healthRoutes);
@@ -26,7 +30,7 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     v1.addHook('onRequest', createAuthHook(config.apiToken));
     await savedItemRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
-    await fileRoutes(v1, config.mediaRoot);
+    await fileRoutes(v1, config.mediaRoot, config.maxImageBytes);
   }, { prefix: '/v1' });
   return app;
 }

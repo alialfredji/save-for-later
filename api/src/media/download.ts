@@ -11,6 +11,26 @@ const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/gif', 'gif'], ['image/avif', 'avif'],
 ]);
 
+export async function storeImage(data: Buffer, declaredType: string, mediaRoot: string) {
+  const detected = await fileTypeFromBuffer(data);
+  const extension = detected && extensions.get(detected.mime);
+  if (!extension || declaredType !== detected?.mime) {
+    throw new DownloadError('INVALID_MEDIA_TYPE', 'Image type does not match its contents', false);
+  }
+  const checksum = createHash('sha256').update(data).digest('hex');
+  const storagePath = `sha256/${checksum.slice(0, 2)}/${checksum}.${extension}`;
+  const destination = join(mediaRoot, storagePath);
+  const temporary = join(mediaRoot, '.tmp', randomUUID());
+  await mkdir(dirname(destination), { recursive: true });
+  await mkdir(dirname(temporary), { recursive: true });
+  await writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
+  try { await rename(temporary, destination); } catch (error: any) {
+    await unlink(temporary).catch(() => undefined);
+    if (error?.code !== 'EEXIST') throw error;
+  }
+  return { storagePath, checksum, contentType: detected.mime, bytes: data.length };
+}
+
 export class DownloadError extends Error {
   constructor(public code: string, message: string, public retryable: boolean, public causeCode?: string) { super(message); }
 }
@@ -112,24 +132,11 @@ export async function downloadImage(sourceUrl: string, options: DownloadOptions)
       }
     } finally { await dispatcher.close(); }
     const data = Buffer.concat(chunks);
-    const detected = await fileTypeFromBuffer(data);
-    const extension = detected && extensions.get(detected.mime);
     const declaredType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-    if (!extension || !declaredType || !extensions.has(declaredType) || declaredType !== detected?.mime) {
+    if (!declaredType || !extensions.has(declaredType)) {
       throw new DownloadError('INVALID_MEDIA_TYPE', 'Media is not an allowed image or its signature does not match', false);
     }
-    const checksum = createHash('sha256').update(data).digest('hex');
-    const storagePath = `sha256/${checksum.slice(0, 2)}/${checksum}.${extension}`;
-    const destination = join(options.mediaRoot, storagePath);
-    const temporary = join(options.mediaRoot, '.tmp', randomUUID());
-    await mkdir(dirname(destination), { recursive: true });
-    await mkdir(dirname(temporary), { recursive: true });
-    await writeFile(temporary, data, { flag: 'wx', mode: 0o600 });
-    try { await rename(temporary, destination); } catch (error: any) {
-      await unlink(temporary).catch(() => undefined);
-      if (error?.code !== 'EEXIST') throw error;
-    }
-    return { storagePath, checksum, contentType: detected.mime, bytes: size };
+    return storeImage(data, declaredType, options.mediaRoot);
   }
   throw new DownloadError('MEDIA_REDIRECT_LIMIT', 'Too many media redirects', false);
 }

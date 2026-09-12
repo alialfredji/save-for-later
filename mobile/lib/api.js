@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { createApiClient } from './api-client.mjs';
 import { writableSavedItem } from './saved-item.mjs';
@@ -23,6 +24,16 @@ function normalizeApiUrl(value) {
 
 export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
+  if (Platform.OS === 'web') {
+    cachedConfig = {
+      apiUrl:
+        localStorage.getItem(API_URL_KEY) ||
+        process.env.EXPO_PUBLIC_API_URL ||
+        '',
+      token: localStorage.getItem(API_TOKEN_KEY) || '',
+    };
+    return cachedConfig;
+  }
   const [storedUrl, token] = await Promise.all([
     SecureStore.getItemAsync(API_URL_KEY),
     SecureStore.getItemAsync(API_TOKEN_KEY),
@@ -38,10 +49,15 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
-  await Promise.all([
-    SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
-    SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
-  ]);
+  if (Platform.OS === 'web') {
+    localStorage.setItem(API_URL_KEY, normalizedUrl);
+    localStorage.setItem(API_TOKEN_KEY, cleanToken);
+  } else {
+    await Promise.all([
+      SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
+      SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
+    ]);
+  }
   cachedConfig = { apiUrl: normalizedUrl, token: cleanToken };
   return cachedConfig;
 }
@@ -100,6 +116,16 @@ export async function transcribeAudio(uri) {
   ).text;
 }
 
+export async function uploadImage(asset) {
+  const file = Platform.OS === 'web' ? asset.file : new File(asset.uri);
+  if (!file || !file.size)
+    throw new Error('The selected image could not be read.');
+  const form = new FormData();
+  form.append('file', file);
+  return (await client.request('/v1/files', { method: 'POST', body: form }))
+    .image;
+}
+
 export async function checkApiConnection(config) {
   const current = config || (await getApiConfig());
   const apiUrl = normalizeApiUrl(current.apiUrl);
@@ -118,6 +144,15 @@ export function fileUrl(storagePath) {
     .map(encodeURIComponent)
     .join('/');
   return `${cachedConfig.apiUrl}/v1/files/${path}`;
+}
+
+export async function webStoredImageUrl(storagePath) {
+  const config = await getApiConfig();
+  const response = await expoFetch(fileUrl(storagePath), {
+    headers: { Authorization: `Bearer ${config.token}` },
+  });
+  if (!response.ok) throw new Error('Could not load image.');
+  return URL.createObjectURL(await response.blob());
 }
 
 export function authenticatedFileSource(storagePath, sourceUrl) {
