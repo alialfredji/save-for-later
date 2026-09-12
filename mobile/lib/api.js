@@ -183,11 +183,19 @@ export async function captureReddit(sourceUrl) {
 }
 
 export async function transcribeAudio(uri) {
-  const file = new File(uri);
-  if (!file.exists || file.size === 0)
+  const file = Platform.OS === 'web' ? uri : new File(uri);
+  if ((Platform.OS !== 'web' && !file.exists) || file.size === 0)
     throw new Error('The recording could not be read.');
   const form = new FormData();
-  form.append('file', file);
+  if (Platform.OS === 'web') {
+    form.append(
+      'file',
+      file,
+      file.type.includes('mp4') ? 'recording.m4a' : 'recording.webm',
+    );
+  } else {
+    form.append('file', file);
+  }
   return (
     await client.request('/v1/transcriptions', { method: 'POST', body: form })
   ).text;
