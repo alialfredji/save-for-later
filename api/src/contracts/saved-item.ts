@@ -17,6 +17,27 @@ const transcriptSchema = z.object({
   segments: z.array(z.record(z.string(), z.unknown())).max(10_000).optional(),
 }).strict();
 
+const videoJobState = z.enum(['pending', 'running', 'complete', 'partial', 'failed', 'unavailable', 'not_applicable']);
+const videoError = z.object({ code: z.string().max(64), message: z.string().max(300) }).strict().nullable();
+const videoTelemetry = z.object({
+  bytes: z.number().int().nonnegative(),
+  download_ms: z.number().int().nonnegative(),
+  recognition_ms: z.number().int().nonnegative(),
+  total_ms: z.number().int().nonnegative(),
+}).strict();
+const videoTranscript = z.object({
+  state: videoJobState,
+  engine: z.literal('apple_speech_transcriber'),
+  text: z.string().max(MAX_TRANSCRIPT_BYTES),
+  items: z.array(z.object({
+    media_index: z.number().int().nonnegative().max(MAX_MEDIA_ITEMS - 1),
+    state: z.enum(['pending', 'running', 'complete', 'failed']),
+    text: z.string().max(MAX_TRANSCRIPT_BYTES),
+    error: videoError,
+    telemetry: videoTelemetry.optional(),
+  }).strict()).max(MAX_MEDIA_ITEMS),
+}).strict();
+
 const authorSchema = z.object({
   platformId: nullableString(),
   name: nullableString(),
@@ -65,6 +86,13 @@ export const payloadSchema = z.object({
     capturedAt: isoDate,
   }).strict().optional(),
   media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  transcript: videoTranscript.optional(),
+  jobs: z.object({ transcription: z.object({
+    state: videoJobState,
+    attempts: z.number().int().nonnegative(),
+    updated_at: isoDate,
+    error: videoError,
+  }).strict() }).strict().optional(),
   comments: z.object({
     status: z.string().min(1).max(64),
     capturedCount: z.number().int().nonnegative(),
@@ -94,7 +122,8 @@ export const payloadSchema = z.object({
     const transcript = media.transcript;
     return total + Buffer.byteLength(transcript?.text ?? '') + Buffer.byteLength(JSON.stringify(transcript?.segments ?? []));
   }, 0);
-  if (bytes > MAX_TRANSCRIPT_BYTES) context.addIssue({ code: 'custom', message: 'Total transcript text exceeds 1 MiB' });
+  const itemBytes = (payload.transcript?.items ?? []).reduce((total, item) => total + Buffer.byteLength(item.text), 0);
+  if (bytes + itemBytes > MAX_TRANSCRIPT_BYTES) context.addIssue({ code: 'custom', message: 'Total transcript text exceeds 1 MiB' });
 });
 
 const savedItemObjectSchema = z.object({

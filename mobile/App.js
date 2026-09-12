@@ -30,6 +30,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   FlatList,
   Image,
   Keyboard,
@@ -68,6 +69,12 @@ import {
   runCaptureEnrichment,
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
+import { retryVideoTranscription } from './lib/video-transcription-state.mjs';
+import {
+  processVideoJobs,
+  recoverVideoJobs,
+  setVideoWorkerActive,
+} from './lib/video-transcription-worker';
 import {
   authenticatedFileSource,
   checkApiConnection,
@@ -489,15 +496,16 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           value={token}
         />
         <Text style={styles.emptyBody}>
-          The token is stored in the device keychain and is never bundled in the
-          app.
+          {Platform.OS === 'web'
+            ? 'The token stays in this browser tab until you reload it.'
+            : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
       </View>
     </SafeAreaView>
   );
 }
 
-function CapturedContext({ item }) {
+function CapturedContext({ item, onRetryTranscript }) {
   const payload = item.payload || {};
   if (item.itemType === 'note') {
     return null;
@@ -505,16 +513,18 @@ function CapturedContext({ item }) {
 
   const media = payload.media || [];
   const transcripts = media
-    .map((entry) => entry.transcript)
-    .filter((entry) => entry?.text);
+    .map((entry, index) => ({ transcript: entry.transcript, index }))
+    .filter(({ transcript }) => transcript?.text);
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
+  const videoTranscript = payload.transcript;
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
     comments.length === 0 &&
-    links.length === 0
+    links.length === 0 &&
+    !videoTranscript
   ) {
     return null;
   }
@@ -553,14 +563,70 @@ function CapturedContext({ item }) {
         </View>
       )}
 
-      {transcripts.map((transcript, index) => (
+      {transcripts.map(({ transcript, index }) => (
         <View key={`transcript-${index}`} style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Transcript</Text>
+          <Text style={styles.contextLabel}>
+            {media[index].type === 'video'
+              ? `Video ${index + 1} transcript`
+              : 'Transcript'}
+          </Text>
           <Text selectable style={styles.contextText}>
             {transcript.text}
           </Text>
         </View>
       ))}
+
+      {videoTranscript &&
+        !['not_applicable', 'complete'].includes(videoTranscript.state) && (
+          <View style={styles.contextSection}>
+            <Text style={styles.contextLabel}>Video transcript</Text>
+            {videoTranscript.state === 'pending' && (
+              <Text style={styles.contextText}>
+                Waiting to transcribe video
+              </Text>
+            )}
+            {videoTranscript.state === 'running' && (
+              <Text style={styles.contextText}>
+                Transcribing video{' '}
+                {Math.max(
+                  1,
+                  (videoTranscript.items?.findIndex(
+                    (part) => part.state === 'running',
+                  ) ?? 0) + 1,
+                )}{' '}
+                of {videoTranscript.items?.length || 1}
+              </Text>
+            )}
+            {videoTranscript.state === 'unavailable' && (
+              <Text style={styles.contextText}>
+                This platform did not provide downloadable video
+              </Text>
+            )}
+            {['failed', 'partial'].includes(videoTranscript.state) && (
+              <Text style={styles.contextText}>
+                {videoTranscript.state === 'partial'
+                  ? 'Some videos could not be transcribed.'
+                  : videoTranscript.items?.find((part) => part.error)?.error
+                      ?.message || 'Video transcription failed.'}
+              </Text>
+            )}
+            {['failed', 'partial', 'unavailable'].includes(
+              videoTranscript.state,
+            ) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onRetryTranscript}
+                style={styles.retryButton}
+              >
+                <Text style={styles.retryButtonText}>
+                  {videoTranscript.state === 'partial'
+                    ? `Retry ${videoTranscript.items.filter((part) => part.state === 'failed').length} failed video`
+                    : 'Try again'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
 
       {comments.length > 0 && (
         <View style={styles.contextSection}>
@@ -601,6 +667,7 @@ function DetailScreen({
   onEdit,
   onEditComment,
   onRetry,
+  onRetryTranscript,
   onUpdate,
 }) {
   const [addingTag, setAddingTag] = useState(false);
@@ -896,7 +963,7 @@ function DetailScreen({
             <Text style={styles.retryButtonText}>Retry captured context</Text>
           </Pressable>
         )}
-        <CapturedContext item={item} />
+        <CapturedContext item={item} onRetryTranscript={onRetryTranscript} />
         {isCapture && (
           <View style={styles.commentSection}>
             <View style={styles.commentHeader}>
@@ -1583,7 +1650,9 @@ export default function App() {
     });
 
     initializeLocalFirstSync()
-      .then((savedItems) => {
+      .then(async (savedItems) => {
+        if (Platform.OS === 'ios')
+          await recoverVideoJobs(savedItems, updateSavedItem);
         if (active) {
           setItems(savedItems);
         }
@@ -1605,6 +1674,18 @@ export default function App() {
       stopLocalFirstSync();
     };
   }, [apiConfig, configLoaded]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    setVideoWorkerActive(AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', (state) => {
+      setVideoWorkerActive(state === 'active');
+    });
+    return () => {
+      subscription.remove();
+      setVideoWorkerActive(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (sharedPayloads.length === 0) {
@@ -1677,6 +1758,12 @@ export default function App() {
       });
   }, [items]);
 
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      processVideoJobs(items, updateSavedItem).catch(() => {});
+    }
+  }, [items]);
+
   const selectedItem = items.find((item) => item._localId === selectedItemId);
 
   const replaceItem = (updatedItem) => {
@@ -1725,6 +1812,17 @@ export default function App() {
     }
   };
 
+  const retryTranscript = async (item) => {
+    try {
+      const updatedItem = await updateSavedItem(item, {
+        payload: retryVideoTranscription(item.payload),
+      });
+      replaceItem(updatedItem);
+    } catch (retryError) {
+      Alert.alert('Could not retry', retryError.message);
+    }
+  };
+
   const deleteItem = (id) => {
     setItems((current) => current.filter((item) => item._localId !== id));
     setSelectedItemId(null);
@@ -1759,6 +1857,7 @@ export default function App() {
                   setScreen('editor');
                 }}
                 onRetry={() => retryEnrichment(selectedItem)}
+                onRetryTranscript={() => retryTranscript(selectedItem)}
                 onUpdate={replaceItem}
               />
             )}

@@ -261,8 +261,10 @@ export function subscribeSavedItems(listener) {
   return () => listeners.delete(listener);
 }
 
-async function saveLocalItem(item, type) {
+async function saveLocalItem(itemOrBuild, type) {
   return serialize(async () => {
+    const item =
+      typeof itemOrBuild === 'function' ? itemOrBuild(items) : itemOrBuild;
     const existingIndex = items.findIndex(
       (candidate) => candidate._localId === item._localId,
     );
@@ -332,15 +334,18 @@ export function createSavedItem(text) {
 export async function updateSavedItem(item, changes) {
   await loadLocalState();
   const { text, ...directChanges } = changes;
-  return saveLocalItem(
-    normalizeSavedItem({
-      ...item,
+  return saveLocalItem((currentItems) => {
+    const current = currentItems.find(
+      (candidate) => candidate._localId === item._localId,
+    );
+    if (!current) throw new Error('Saved item no longer exists.');
+    return normalizeSavedItem({
+      ...current,
       ...directChanges,
       updatedAt: new Date().toISOString(),
-      annotation: text === undefined ? item.annotation : text,
-    }),
-    'update',
-  );
+      annotation: text === undefined ? current.annotation : text,
+    });
+  }, 'update');
 }
 
 export async function deleteSavedItem(item) {

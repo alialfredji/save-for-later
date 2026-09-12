@@ -1,6 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import { fetch as expoFetch } from 'expo/fetch';
 import { File } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { createApiClient } from './api-client.mjs';
 import { writableSavedItem } from './saved-item.mjs';
@@ -38,10 +39,12 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
-  await Promise.all([
-    SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
-    SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
-  ]);
+  if (Platform.OS !== 'web') {
+    await Promise.all([
+      SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
+      SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),
+    ]);
+  }
   cachedConfig = { apiUrl: normalizedUrl, token: cleanToken };
   return cachedConfig;
 }
