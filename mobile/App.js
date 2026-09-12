@@ -577,7 +577,7 @@ function CapturedContext({ item, onRetryTranscript }) {
       ))}
 
       {videoTranscript &&
-        !['not_applicable'].includes(videoTranscript.state) && (
+        !['not_applicable', 'complete'].includes(videoTranscript.state) && (
           <View style={styles.contextSection}>
             <Text style={styles.contextLabel}>Video transcript</Text>
             {videoTranscript.state === 'pending' && (

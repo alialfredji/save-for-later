@@ -16,8 +16,10 @@ export function videoDownloadUrl(media, platform) {
     const allowed = {
       twitter: (name) => name === 'video.twimg.com',
       instagram: (name) => /(^|\.)(cdninstagram\.com|fbcdn\.net)$/.test(name),
+      threads: (name) => /(^|\.)(cdninstagram\.com|fbcdn\.net)$/.test(name),
+      linkedin: (name) => name === 'dms.licdn.com',
       tiktok: (name) =>
-        /(^|\.)(tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|byteoversea\.com|ibytedtos\.com)$/.test(
+        /(^|\.)(tiktok\.com|tiktokcdn\.com|tiktokcdn-us\.com|tiktokcdn-eu\.com|byteoversea\.com|ibytedtos\.com)$/.test(
           name,
         ),
     }[platform];

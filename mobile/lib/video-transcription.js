@@ -61,6 +61,8 @@ export function transcriptionError(error) {
       'no_audio_track',
       'This video has no supported audio track.',
     );
+  if (/no speech was recognized/i.test(message))
+    return safeError('no_speech', 'No speech was recognized in this video.');
   if (/storage|disk space/i.test(message))
     return safeError(
       'insufficient_storage',

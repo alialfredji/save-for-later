@@ -70,6 +70,23 @@ test('marks unsupported media unavailable and rejects unsafe download hosts', ()
   );
 });
 
+test('accepts observed direct video hosts across supported social platforms', () => {
+  const cases = [
+    ['twitter', 'https://video.twimg.com/video.mp4'],
+    ['instagram', 'https://instagram.fbcdn.net/video.mp4'],
+    ['threads', 'https://instagram.fbcdn.net/video.mp4'],
+    ['linkedin', 'https://dms.licdn.com/video.mp4'],
+    ['tiktok', 'https://v16-webapp-prime.tiktok.com/video/path'],
+  ];
+  for (const [platform, url] of cases) {
+    assert.equal(
+      enqueueVideoTranscription({ media: [video(url)] }, platform).transcript
+        .state,
+      'pending',
+    );
+  }
+});
+
 test('preserves completed slides through recovery and retry', () => {
   let payload = enqueueVideoTranscription(
     { media: [video(xVideo), video(xVideo)] },

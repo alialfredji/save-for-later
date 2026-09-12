@@ -31,22 +31,16 @@ public class VideoSpeechModule: Module {
     }
 
     Function("cancel") {
-      self.taskLock.lock()
-      let task = self.activeTask
-      self.taskLock.unlock()
+      let task = self.taskLock.withLock { self.activeTask }
       task?.cancel()
     }
 
     AsyncFunction("transcribeFile") { (uri: String, localeIdentifier: String) async throws -> String in
       guard #available(iOS 26.0, *) else { throw VideoSpeechError.requiresIOS26 }
       let task = Task { try await self.transcribeFile(uri: uri, localeIdentifier: localeIdentifier) }
-      self.taskLock.lock()
-      self.activeTask = task
-      self.taskLock.unlock()
+      self.taskLock.withLock { self.activeTask = task }
       defer {
-        self.taskLock.lock()
-        self.activeTask = nil
-        self.taskLock.unlock()
+        self.taskLock.withLock { self.activeTask = nil }
       }
       return try await task.value
     }
@@ -68,8 +62,32 @@ public class VideoSpeechModule: Module {
     }
     try Task.checkCancellation()
     let audioFile: AVAudioFile
-    do { audioFile = try AVAudioFile(forReading: fileURL) }
-    catch { throw VideoSpeechError.invalidFile }
+    var extractedURL: URL?
+    do {
+      audioFile = try AVAudioFile(forReading: fileURL)
+    } catch {
+      let asset = AVURLAsset(url: fileURL)
+      guard !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else {
+        throw VideoSpeechError.invalidFile
+      }
+      let outputURL = fileURL.deletingLastPathComponent()
+        .appendingPathComponent(UUID().uuidString)
+        .appendingPathExtension("m4a")
+      guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else {
+        throw VideoSpeechError.invalidFile
+      }
+      do {
+        try await exporter.export(to: outputURL, as: .m4a)
+        extractedURL = outputURL
+        audioFile = try AVAudioFile(forReading: outputURL)
+      } catch {
+        try? FileManager.default.removeItem(at: outputURL)
+        throw VideoSpeechError.invalidFile
+      }
+    }
+    defer {
+      if let extractedURL { try? FileManager.default.removeItem(at: extractedURL) }
+    }
 
     async let transcription: String = {
       var combined = AttributedString()
