@@ -115,7 +115,8 @@ export async function downloadImage(sourceUrl: string, options: DownloadOptions)
     const detected = await fileTypeFromBuffer(data);
     const extension = detected && extensions.get(detected.mime);
     const declaredType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
-    if (!extension || !declaredType || !extensions.has(declaredType) || declaredType !== detected?.mime) {
+    const normalizedType = declaredType === 'image/jpg' ? 'image/jpeg' : declaredType;
+    if (!extension || !normalizedType || !extensions.has(normalizedType) || normalizedType !== detected?.mime) {
       throw new DownloadError('INVALID_MEDIA_TYPE', 'Media is not an allowed image or its signature does not match', false);
     }
     const checksum = createHash('sha256').update(data).digest('hex');

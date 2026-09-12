@@ -283,7 +283,7 @@ test('article maps public text, podcast metadata, and no signed audio or transcr
           subtitle: 'A podcast episode',
           type: 'podcast',
           podcast_url: 'https://signed.example/audio?secret=123',
-          podcast_duration: 3600,
+          podcast_duration: 3600.5,
           body_html:
             '<p>First paragraph.</p><p>Second paragraph.</p><script>secret</script><img src="https://substack-post-media.s3.amazonaws.com/public/images/body.jpg"><a href="https://example.com/reference">Reference</a>',
           cover_image: image,
@@ -312,7 +312,7 @@ test('article maps public text, podcast metadata, and no signed audio or transcr
     payload.media.map((item) => item.type),
     ['image', 'image', 'audio'],
   );
-  assert.equal(payload.media[2].durationSeconds, 3600);
+  assert.equal(payload.media[2].durationSeconds, 3601);
   assert.equal(payload.links[0].url, 'https://example.com/reference');
   assert.equal(JSON.stringify(payload).includes('signed.example'), false);
   assert.equal(JSON.stringify(payload).includes('secret'), false);
@@ -409,7 +409,7 @@ test('primary video article does not duplicate its extracted podcast audio', asy
   assert.equal(JSON.stringify(payload).includes('mux'), false);
 });
 
-test('does not follow article API redirects to an untrusted custom domain', async () => {
+test('does not follow article API redirects to a local destination', async () => {
   const calls = [];
   const result = await enrichSubstackUrl(
     'https://lenny.substack.com/p/how-we-built-grok-bot-in-a-month',
@@ -420,7 +420,7 @@ test('does not follow article API redirects to an untrusted custom domain', asyn
           status: 301,
           headers: {
             get: () =>
-              'https://custom.example.com/api/v1/posts/how-we-built-grok-bot-in-a-month',
+              'https://localhost.local/api/v1/posts/how-we-built-grok-bot-in-a-month',
           },
         };
       },
@@ -431,7 +431,73 @@ test('does not follow article API redirects to an untrusted custom domain', asyn
   assert.equal(result.warnings[0].retryable, false);
 });
 
-test('mismatched Note ID and gated chat finish partial with stable issues', async () => {
+test('follows a publication domain redirect on the same article API path', async () => {
+  const calls = [];
+  const result = await enrichSubstackUrl(
+    'https://lenny.substack.com/p/how-we-built-grok-bot-in-a-month',
+    {
+      fetchImpl: async (url) => {
+        calls.push(url);
+        if (calls.length === 1)
+          return {
+            status: 301,
+            headers: {
+              get: () =>
+                'https://www.lennysnewsletter.com/api/v1/posts/how-we-built-grok-bot-in-a-month',
+            },
+          };
+        return response(
+          {
+            id: 214070217,
+            slug: 'how-we-built-grok-bot-in-a-month',
+            title: 'A public podcast preview',
+            audience: 'only_paid',
+            truncated_body_text: 'Public preview',
+            type: 'podcast',
+            podcast_duration: 120,
+          },
+          url,
+        );
+      },
+    },
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(result.content.title, 'A public podcast preview');
+  assert.equal(result.media[0].type, 'audio');
+});
+
+test('resolves a home post through a verified custom publication page', async () => {
+  const home = 'https://substack.com/home/post/p-183063799';
+  const page = 'https://newsletter.systemdesign.one/p/ai-agents-explained';
+  const result = await enrichSubstackUrl(home, {
+    fetchImpl: async (url) => {
+      if (url === home) return { status: 302, headers: { get: () => page } };
+      if (url === page)
+        return {
+          ok: true,
+          status: 200,
+          url,
+          headers: { get: () => null },
+          text: async () => `<link rel="canonical" href="${page}">`,
+        };
+      return response(
+        {
+          id: 183063799,
+          slug: 'ai-agents-explained',
+          title: 'AI agents explained',
+          audience: 'everyone',
+          body_html: '<p>Public article.</p>',
+        },
+        url,
+      );
+    },
+  });
+  assert.equal(result.content.title, 'AI agents explained');
+  assert.equal(result.content.body, 'Public article.');
+  assert.equal(result.identity.platformItemId, 'post:183063799');
+});
+
+test('mismatched Note ID and unreachable chat finish with retryable issues', async () => {
   const mismatch = await enrichSubstackUrl(noteUrl, {
     fetchImpl: async (url) =>
       response({ item: { comment: { id: 999, body: 'Wrong item' } } }, url),
@@ -446,6 +512,56 @@ test('mismatched Note ID and gated chat finish partial with stable issues', asyn
       },
     },
   );
-  assert.equal(chat.warnings[0].code, 'SUBSTACK_CHAT_AUTH_REQUIRED');
-  assert.equal(chat.warnings[0].retryable, false);
+  assert.equal(chat.warnings[0].code, 'SUBSTACK_PUBLIC_DATA_UNAVAILABLE');
+  assert.equal(chat.warnings[0].retryable, true);
+});
+
+test('captures public chat text after its group URL redirect', async () => {
+  const url =
+    'https://substack.com/chat/9017472/post/84b16782-bfd0-4680-8492-f5acf09ee0a4';
+  const canonical =
+    'https://substack.com/chat/group/ad28cc23-5b53-48e0-8b56-9b3d00c9ddd1/post/84b16782-bfd0-4680-8492-f5acf09ee0a4';
+  const result = await enrichSubstackUrl(url, {
+    fetchImpl: async (requestUrl) =>
+      requestUrl === url
+        ? { status: 301, headers: { get: () => canonical } }
+        : {
+            ok: true,
+            status: 200,
+            url: canonical,
+            headers: { get: () => null },
+            text: async () =>
+              `<link rel="canonical" href="${canonical}"><meta property="og:title" content="Ayushi in She Builds With AI"><meta property="og:description" content="Welcome to the group"><meta property="og:site_name" content="She Builds With AI">`,
+          },
+  });
+  assert.equal(result.content.body, 'Welcome to the group');
+  assert.equal(result.content.author, 'Ayushi');
+  assert.equal(result.warnings[0].code, 'SUBSTACK_CHAT_REPLIES_GATED');
+});
+
+test('a temporary fetch failure keeps previously captured context without stale issues', () => {
+  const previous = {
+    content: { kind: 'chat_thread', text: 'Previously captured public text' },
+    author: { name: 'Ayushi' },
+    processing: { attempts: 1, issues: [{ code: 'OLD_ERROR' }] },
+  };
+  const payload = canonicalPayloadFromExtraction(
+    {
+      content: { kind: 'chat_thread', body: '' },
+      warnings: [
+        {
+          code: 'SUBSTACK_PUBLIC_DATA_UNAVAILABLE',
+          message: 'Retry later',
+          retryable: true,
+        },
+      ],
+    },
+    previous,
+  );
+  assert.equal(payload.content.text, 'Previously captured public text');
+  assert.equal(payload.author.name, 'Ayushi');
+  assert.deepEqual(
+    payload.processing.issues.map((entry) => entry.code),
+    ['SUBSTACK_PUBLIC_DATA_UNAVAILABLE'],
+  );
 });

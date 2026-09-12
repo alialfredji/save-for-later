@@ -68,6 +68,15 @@ export function identifySubstackUrl(value) {
     threadId = match[2].toLowerCase();
     platformItemId = `chat:${threadId}`;
   } else if (
+    (match = /^\/chat\/group\/([0-9a-f-]{36})\/post\/([0-9a-f-]{36})\/?$/i.exec(
+      path,
+    ))
+  ) {
+    objectType = 'chat_thread';
+    channelId = match[1].toLowerCase();
+    threadId = match[2].toLowerCase();
+    platformItemId = `chat:${threadId}`;
+  } else if (
     host === 'open.substack.com' &&
     (match = /^\/pub\/([a-z0-9-]+)\/p\/([a-z0-9-]+)\/?$/i.exec(path))
   ) {

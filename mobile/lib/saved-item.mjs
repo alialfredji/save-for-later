@@ -159,7 +159,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     });
   }
 
-  const issues = [...(previous.processing?.issues || [])];
+  const issues = [];
   for (const warning of result.warnings || []) {
     issues.push({
       stage: warning.stage || 'extraction',
@@ -169,7 +169,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
     });
   }
 
-  return compact({
+  const payload = compact({
     schemaVersion: 1,
     content:
       contentText || content.kind || title
@@ -206,6 +206,21 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
       issues,
     },
   });
+  if ((result.warnings || []).some((warning) => warning.retryable)) {
+    if (!payload.content?.text && previous.content?.text)
+      payload.content = previous.content;
+    for (const key of [
+      'content',
+      'author',
+      'engagement',
+      'media',
+      'comments',
+      'links',
+    ]) {
+      if (!payload[key] && previous[key]) payload[key] = previous[key];
+    }
+  }
+  return payload;
 }
 
 export function normalizeSavedItem(input) {

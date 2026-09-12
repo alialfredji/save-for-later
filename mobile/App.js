@@ -181,11 +181,23 @@ function notePresentation(item) {
   const isCapture = item.itemType !== 'note';
   const sourceText = sourceContent.text?.trim() || '';
   const firstLineBreak = (isCapture ? sourceText : fallbackText).indexOf('\n');
+  const mediaKind = payload.media?.find((entry) =>
+    ['video', 'audio', 'image'].includes(entry.type),
+  )?.type;
+  const captureFallback =
+    sourceContent.kind === 'chat_thread'
+      ? 'Chat message'
+      : payload.links?.[0]?.title && !sourceText
+        ? payload.links[0].title
+        : mediaKind
+          ? `${mediaKind[0].toUpperCase()}${mediaKind.slice(1)} ${sourceContent.kind === 'article' ? 'article' : 'Note'}`
+          : sourceContent.kind === 'note'
+            ? 'Substack Note'
+            : 'Saved link';
   const title = isCapture
     ? sourceContent.title?.trim() ||
       sourceText.split('\n')[0]?.trim() ||
-      item.platform ||
-      'Saved link'
+      captureFallback
     : (firstLineBreak === -1
         ? fallbackText
         : fallbackText.slice(0, firstLineBreak).trim()) || 'Untitled';
@@ -193,20 +205,67 @@ function notePresentation(item) {
     ? sourceContent.title
       ? sourceText
       : firstLineBreak === -1
-        ? item.canonicalUrl || item.sourceUrl || ''
+        ? sourceText && sourceText !== title
+          ? sourceText
+          : ''
         : sourceText.slice(firstLineBreak + 1).trim()
     : firstLineBreak === -1
       ? ''
       : fallbackText.slice(firstLineBreak + 1).trim();
 
-  return { body, isCapture, source: item.platform, title };
+  return {
+    body,
+    isCapture,
+    source: sourceContent.siteName || item.platform,
+    title,
+  };
 }
 
-function captureUrl(payload) {
+function captureByline(item) {
+  if (item.itemType === 'note') return '';
+  const author = item.payload?.author?.name || item.payload?.author?.handle;
+  const engagement = item.payload?.engagement || {};
+  const counts = [
+    ['likes', 'like'],
+    ['comments', 'comment'],
+    ['reposts', 'restack'],
+  ]
+    .filter(([key]) => Number(engagement[key]) > 0)
+    .map(
+      ([key, label]) =>
+        `${engagement[key]} ${label}${engagement[key] === 1 ? '' : 's'}`,
+    );
+  return [author, ...counts].filter(Boolean).join(' · ');
+}
+
+function mediaDescription(entry) {
+  const type =
+    entry.type === 'audio'
+      ? 'Audio'
+      : entry.type === 'video'
+        ? 'Video'
+        : entry.type === 'gif'
+          ? 'GIF'
+          : 'Image';
+  const duration = Number(entry.durationSeconds);
+  const minutes = Math.floor(duration / 60);
+  const seconds = String(Math.floor(duration % 60)).padStart(2, '0');
+  const length =
+    Number.isFinite(duration) && duration > 0
+      ? minutes >= 60
+        ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${seconds}`
+        : `${minutes}:${seconds}`
+      : null;
+  return [type, length, entry.altText].filter(Boolean).join(' · ');
+}
+
+function captureUrl(payload, item) {
   const value =
     payload?.resolved_url ||
     payload?.capture?.submitted_url ||
-    payload?.submitted_url;
+    payload?.submitted_url ||
+    item?.canonicalUrl ||
+    item?.sourceUrl;
 
   try {
     const url = new URL(value);
@@ -281,6 +340,17 @@ function NativePage({ children, onBack }) {
 
 function NotePreview({ item, onPress }) {
   const { body, source, title } = notePresentation(item);
+  const byline = captureByline(item);
+  const cover =
+    item.platform === 'substack'
+      ? item.payload?.media?.find(
+          (entry) => entry.type === 'image' || entry.thumbnailSourceUrl,
+        )
+      : null;
+  const coverUrl =
+    cover?.type === 'image' ? cover.sourceUrl : cover?.thumbnailSourceUrl;
+  const coverPath =
+    cover?.type === 'image' ? cover.storagePath : cover?.thumbnailStoragePath;
   const tags = item.tags || [];
   const isSynced = item._syncStatus === 'synced';
   const syncFailed = item._syncStatus === 'failed';
@@ -307,7 +377,23 @@ function NotePreview({ item, onPress }) {
               {body}
             </Text>
           )}
+          {byline ? (
+            <Text style={styles.noteByline} numberOfLines={1}>
+              {byline}
+            </Text>
+          ) : null}
         </View>
+        {coverUrl || coverPath ? (
+          <Image
+            accessibilityLabel={cover?.altText || 'Saved media preview'}
+            resizeMode="cover"
+            source={authenticatedFileSource(
+              Platform.OS === 'web' ? null : coverPath,
+              coverUrl,
+            )}
+            style={styles.noteThumbnail}
+          />
+        ) : null}
         <Ionicons color="#b0b0ac" name="chevron-forward" size={17} />
       </View>
       {enrichmentState && (
@@ -544,9 +630,11 @@ function CapturedContext({ item }) {
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
                   resizeMode="contain"
                   source={authenticatedFileSource(
-                    entry.type === 'video' || entry.type === 'gif'
-                      ? entry.thumbnailStoragePath
-                      : entry.storagePath,
+                    item.platform === 'substack' && Platform.OS === 'web'
+                      ? null
+                      : entry.type === 'video' || entry.type === 'gif'
+                        ? entry.thumbnailStoragePath
+                        : entry.storagePath,
                     entry.type === 'video' || entry.type === 'gif'
                       ? entry.thumbnailSourceUrl
                       : entry.sourceUrl,
@@ -554,6 +642,7 @@ function CapturedContext({ item }) {
                   style={styles.contextImage}
                 />
               )}
+              <Text style={styles.contextMeta}>{mediaDescription(entry)}</Text>
             </View>
           ))}
         </View>
@@ -616,7 +705,11 @@ function DetailScreen({
   const tags = item.tags || [];
   const { body, isCapture, source, title } = notePresentation(item);
   const comment = item.annotation?.trim() || '';
-  const url = isCapture ? captureUrl(item.payload) : null;
+  const url = isCapture ? captureUrl(item.payload, item) : null;
+  const sourceDescription = isCapture
+    ? item.payload?.content?.description
+    : null;
+  const publishedAt = isCapture ? item.payload?.content?.createdAt : null;
 
   const saveTags = async (nextTags) => {
     setSavingTag(true);
@@ -885,9 +978,30 @@ function DetailScreen({
         )}
         {source && <Text style={styles.detailSource}>{source}</Text>}
         {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
+        {captureByline(item) ? (
+          <Text style={styles.detailByline}>{captureByline(item)}</Text>
+        ) : null}
+        {publishedAt ? (
+          <Text style={styles.detailPublished}>
+            Published {formatNoteDate(publishedAt)}
+          </Text>
+        ) : null}
+        {sourceDescription &&
+        sourceDescription !== body &&
+        !body.startsWith(sourceDescription) ? (
+          <Text style={styles.detailDescription}>{sourceDescription}</Text>
+        ) : null}
         {body ? (
           <Text selectable style={styles.detailText}>
             {body}
+          </Text>
+        ) : null}
+        {item.processStatus === 'partial' &&
+        item.payload?.processing?.issues?.length > 0 ? (
+          <Text style={styles.contextNotice}>
+            {item.payload.processing.issues
+              .map((issue) => issue.message)
+              .join(' ')}
           </Text>
         ) : null}
         {(item.processStatus === 'failed' ||
@@ -1914,6 +2028,12 @@ const styles = StyleSheet.create({
   noteCopy: {
     flex: 1,
   },
+  noteThumbnail: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+    backgroundColor: '#eeeeeb',
+  },
   noteSource: {
     color: '#777773',
     fontSize: 11,
@@ -1934,6 +2054,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
     marginTop: 4,
+  },
+  noteByline: {
+    color: '#777773',
+    fontSize: 12,
+    lineHeight: 17,
+    marginTop: 7,
   },
   enrichmentState: {
     color: '#656560',
@@ -2145,10 +2271,33 @@ const styles = StyleSheet.create({
     lineHeight: 32,
     marginBottom: 16,
   },
+  detailByline: {
+    color: '#686865',
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 16,
+  },
+  detailPublished: {
+    color: '#8a8a86',
+    fontSize: 12,
+    marginBottom: 14,
+  },
+  detailDescription: {
+    color: '#52524f',
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: 18,
+  },
   detailText: {
     color: '#2c2c2e',
     fontSize: 17,
     lineHeight: 27,
+  },
+  contextNotice: {
+    color: '#656560',
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 18,
   },
   detailDate: {
     color: '#8a8a86',

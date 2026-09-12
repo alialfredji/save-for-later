@@ -40,9 +40,11 @@ export function imageUrl(value) {
   if (!url || !url.startsWith('https:')) return null;
   const host = new URL(url).hostname;
   if (
-    !['substack-post-media.s3.amazonaws.com', 'substackcdn.com'].includes(
-      host,
-    ) &&
+    ![
+      'substack-post-media.s3.amazonaws.com',
+      'substack-video.s3.amazonaws.com',
+      'substackcdn.com',
+    ].includes(host) &&
     !host.endsWith('.substackcdn.com')
   )
     return null;

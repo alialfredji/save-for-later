@@ -34,6 +34,12 @@ const acceptanceExamples = [
 const apiUrl = process.env.SUBSTACK_TEST_API_URL || 'http://127.0.0.1:3000';
 const token = process.env.API_TOKEN;
 const retryPartial = process.argv.includes('--retry-partial');
+const refresh = process.argv.includes('--refresh');
+const includeExisting = process.argv.includes('--include-existing');
+const onlyIds = process.argv
+  .find((arg) => arg.startsWith('--only-ids=') || arg.startsWith('--only-id='))
+  ?.split('=')[1]
+  ?.split(',');
 if (!token) throw new Error('Set API_TOKEN to the existing API bearer token.');
 const pause = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -66,23 +72,41 @@ if (!substackSection)
 const linkedExamples = [
   ...substackSection.matchAll(/^([^\n]+?) - (https:\/\/[^\s]+)/gm),
 ].map(([, label, url]) => [label, url]);
-const examples = [...acceptanceExamples, ...linkedExamples];
 const existing = (await request('/saved-items')).items;
+const examples = [...acceptanceExamples, ...linkedExamples];
+if (includeExisting) {
+  for (const item of existing.filter(
+    (entry) => entry.platform === 'substack',
+  )) {
+    if (!examples.some(([, url]) => url === item.sourceUrl))
+      examples.push([`Saved Substack link #${item.id}`, item.sourceUrl]);
+  }
+}
 let created = 0;
 let complete = 0;
 let partial = 0;
 let failed = 0;
 
-for (const [label, sourceUrl] of examples) {
+for (const [label, sourceUrl] of examples.filter(
+  ([, url]) =>
+    !onlyIds ||
+    existing.some(
+      (item) => onlyIds.includes(String(item.id)) && item.sourceUrl === url,
+    ),
+)) {
   const identity = identifySubstackUrl(sourceUrl);
   if (!identity) throw new Error(`Unsupported example: ${label}`);
-  const previous = existing.find((item) => item.sourceUrl === sourceUrl);
+  const previous = existing.find(
+    (item) =>
+      item.sourceUrl === sourceUrl &&
+      (!onlyIds || onlyIds.includes(String(item.id))),
+  );
   const retryable =
     previous?.tags?.includes('substack-test') &&
     previous.payload?.processing?.issues?.some((issue) =>
       ['NETWORK_RATE_LIMITED', 'SUBSTACK_SCHEMA_CHANGED'].includes(issue.code),
     );
-  if (previous && !(retryPartial && retryable)) {
+  if (previous && !refresh && !(retryPartial && retryable)) {
     console.log(`${label}: existing #${previous.id} ${previous.processStatus}`);
     continue;
   }
@@ -113,15 +137,20 @@ for (const [label, sourceUrl] of examples) {
     let result;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       result = await enrichSubstackUrl(sourceUrl);
-      if (
-        !result.warnings?.some(
-          (warning) => warning.code === 'NETWORK_RATE_LIMITED',
-        )
-      )
-        break;
-      if (attempt < 2) await pause(30_000);
+      const retryCode = result.warnings?.find(
+        (warning) =>
+          [
+            'NETWORK_RATE_LIMITED',
+            'NETWORK_TIMEOUT',
+            'SUBSTACK_PUBLIC_DATA_UNAVAILABLE',
+          ].includes(warning.code) && warning.retryable,
+      )?.code;
+      if (!retryCode || result.content?.body || attempt === 2) break;
+      await pause(
+        retryCode === 'NETWORK_RATE_LIMITED' ? 30_000 : 2_000 * (attempt + 1),
+      );
     }
-    const payload = canonicalPayloadFromExtraction(result);
+    const payload = canonicalPayloadFromExtraction(result, previous?.payload);
     const processStatus = result.warnings?.length ? 'partial' : 'complete';
     await request(`/saved-items/${item.id}`, {
       method: 'PATCH',

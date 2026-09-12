@@ -20,6 +20,10 @@ const count = (value) =>
   value !== ''
     ? Number(value)
     : undefined;
+const duration = (value) =>
+  Number.isFinite(Number(value)) && Number(value) > 0
+    ? Math.round(Number(value))
+    : undefined;
 const date = (value) => {
   const parsed = new Date(value);
   return value && !Number.isNaN(parsed.getTime())
@@ -28,11 +32,32 @@ const date = (value) => {
 };
 const safeText = (value, max = 100_000) =>
   typeof value === 'string' ? value.slice(0, max) : undefined;
+const videoPoster = (upload, userId) =>
+  /^[0-9a-f-]{36}$/i.test(String(upload?.id || '')) &&
+  /^\d+$/.test(String(userId || ''))
+    ? imageUrl(
+        `https://substack-video.s3.amazonaws.com/video_upload/user/${userId}/${upload.id}/transcoded-00001.png`,
+      )
+    : null;
 const cleanCanonical = (value) => {
   const supported = substackUrl(value);
   if (supported) return supported.href;
   const url = safeUrl(value);
   return url?.startsWith('https:') && !new URL(url).port ? url : null;
+};
+const publicWebsiteUrl = (value) => {
+  const url = safeUrl(value);
+  if (!url) return null;
+  const parsed = new URL(url);
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.port ||
+    !parsed.hostname.includes('.') ||
+    /^(?:localhost|\d+\.\d+\.\d+\.\d+)$/.test(parsed.hostname) ||
+    /\.(?:localhost|local|internal|test|invalid)$/.test(parsed.hostname)
+  )
+    return null;
+  return parsed.href;
 };
 
 async function boundedGet(
@@ -40,8 +65,18 @@ async function boundedGet(
   fetchImpl,
   accept = 'application/json',
   maxBytes = 2_000_000,
+  allowPublicationRedirect = false,
+  trustedCustomHost = null,
+  allowPostPageRedirect = false,
 ) {
-  if (!substackUrl(url))
+  if (
+    !substackUrl(url) &&
+    !(
+      trustedCustomHost &&
+      publicWebsiteUrl(url) &&
+      new URL(url).hostname === trustedCustomHost
+    )
+  )
     throw new Error('Substack request host is not allowed.');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -56,14 +91,32 @@ async function boundedGet(
       });
       if (response.status >= 300 && response.status < 400) {
         const next = safeUrl(response.headers.get('location'), current);
-        if (!next || !substackUrl(next) || redirects === 2)
+        const samePath =
+          next && new URL(next).pathname === new URL(current).pathname;
+        const postPage =
+          next &&
+          allowPostPageRedirect &&
+          /^\/(?:home\/post\/p-\d+|@[^/]+\/note\/p-\d+)$/.test(
+            new URL(current).pathname,
+          ) &&
+          /^\/p\/[a-z0-9-]+\/?$/i.test(new URL(next).pathname);
+        const allowed =
+          substackUrl(next) ||
+          (allowPublicationRedirect &&
+            (samePath || postPage) &&
+            publicWebsiteUrl(next));
+        if (!allowed || redirects === 2)
           throw new Error('Substack redirect was rejected.');
-        current = next;
+        current = allowed.href || allowed;
         continue;
       }
       if (!response.ok)
         throw new Error(`Substack returned HTTP ${response.status}.`);
-      if (response.url && !substackUrl(response.url))
+      if (
+        response.url &&
+        !substackUrl(response.url) &&
+        !(allowPublicationRedirect && publicWebsiteUrl(response.url))
+      )
         throw new Error('Substack response host is not allowed.');
       if (Number(response.headers.get('content-length') || 0) > maxBytes)
         throw new Error('Substack response exceeds the capture limit.');
@@ -141,12 +194,13 @@ function attachmentMedia(comment, identity) {
     const video =
       attachment.type === 'video' ||
       Boolean(attachment.video || value.video_url || value.videoUrl);
-    const thumbnail = imageUrl(
-      value.thumbnail_url ||
-        value.thumbnailUrl ||
-        value.poster ||
-        value.thumbnail,
-    );
+    const thumbnail =
+      imageUrl(
+        value.thumbnail_url ||
+          value.thumbnailUrl ||
+          value.poster ||
+          value.thumbnail,
+      ) || (video ? videoPoster(upload, comment.user_id) : null);
     if (attachment.type === 'image' && !image)
       warnings.push(
         issue(
@@ -168,7 +222,7 @@ function attachmentMedia(comment, identity) {
         ...(thumbnail ? { thumbnailSourceUrl: thumbnail } : {}),
         width: count(value.width ?? value.imageWidth ?? upload.width),
         height: count(value.height ?? value.imageHeight ?? upload.height),
-        durationSeconds: count(
+        durationSeconds: duration(
           value.duration_seconds ?? value.duration ?? upload.duration,
         ),
         altText: safeText(value.alt || value.alt_text, 10_000),
@@ -203,6 +257,10 @@ function noteResult(data, identity) {
     content: {
       kind: 'note',
       body,
+      siteName: safeText(
+        data.item?.publication?.name || comment.user_primary_publication?.name,
+        2000,
+      ),
       author: safeText(author, 2000),
       authorId: String(comment.user_id || ''),
       authorHandle: safeText(comment.handle, 2000),
@@ -257,7 +315,7 @@ function articleResult(post, identity) {
       id: `substack-post-${post.id}-audio`,
       type: 'audio',
       position: media.length,
-      durationSeconds: count(post.podcast_duration),
+      durationSeconds: duration(post.podcast_duration),
       thumbnailSourceUrl: imageUrl(
         post.podcast_episode_image_url || post.podcast_art_url,
       ),
@@ -267,21 +325,23 @@ function articleResult(post, identity) {
       id: `substack-post-${post.id}-video`,
       type: 'video',
       position: media.length,
-      durationSeconds: count(post.videoUpload?.duration),
+      durationSeconds: duration(post.videoUpload?.duration),
       width: count(post.videoUpload?.width),
       height: count(post.videoUpload?.height),
-      thumbnailSourceUrl: imageUrl(
-        post.videoUpload?.thumbnail_url || post.cover_image,
-      ),
+      thumbnailSourceUrl:
+        imageUrl(post.videoUpload?.thumbnail_url || post.cover_image) ||
+        videoPoster(post.videoUpload, post.videoUpload?.user_id),
     });
   const byline = post.publishedBylines?.[0] || {};
   const canonicalUrl =
     cleanCanonical(post.canonical_url) || identity.canonicalUrl;
   const publication =
     post.publication?.name ||
-    byline.publicationUsers?.find(
-      (entry) => String(entry.publication_id) === String(post.publication_id),
-    )?.publication?.name ||
+    post.publishedBylines
+      ?.flatMap((entry) => entry.publicationUsers || [])
+      .find(
+        (entry) => String(entry.publication_id) === String(post.publication_id),
+      )?.publication?.name ||
     identity.publication;
   const warnings = paywalled
     ? [
@@ -327,6 +387,7 @@ export async function enrichSubstackUrl(value, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   if (identity.objectType === 'chat_thread') {
     let metadata = {};
+    let fetchError = null;
     try {
       const page = await boundedGet(
         identity.canonicalUrl,
@@ -340,8 +401,8 @@ export async function enrichSubstackUrl(value, options = {}) {
         )?.platformItemId === identity.platformItemId
       )
         metadata = candidate;
-    } catch {
-      /* Gated chat still has a useful stable identity. */
+    } catch (error) {
+      fetchError = error;
     }
     return {
       identity,
@@ -350,15 +411,30 @@ export async function enrichSubstackUrl(value, options = {}) {
         title: safeText(metadata['og:title'], 10_000) || 'Substack chat thread',
         description: safeText(metadata['og:description'], 50_000),
         siteName: safeText(metadata['og:site_name'], 2000),
-        body: '',
+        body:
+          safeText(
+            metadata['og:description'] || metadata.description,
+            50_000,
+          ) || '',
+        author: safeText(metadata['og:title']?.split(' in ')[0], 2000),
+        publishedAt: date(metadata['og:published_time']),
       },
       media: [],
       links: [],
       transcript: { state: 'not_applicable' },
       warnings: [
         issue(
-          'SUBSTACK_CHAT_AUTH_REQUIRED',
-          'Chat messages are not available anonymously.',
+          fetchError
+            ? 'SUBSTACK_PUBLIC_DATA_UNAVAILABLE'
+            : metadata['og:description']
+              ? 'SUBSTACK_CHAT_REPLIES_GATED'
+              : 'SUBSTACK_CHAT_AUTH_REQUIRED',
+          fetchError
+            ? 'The public chat page could not be reached; retry to capture its message.'
+            : metadata['og:description']
+              ? 'The public chat message was captured; replies require access to the chat.'
+              : 'This chat message is not available anonymously.',
+          Boolean(fetchError),
         ),
       ],
     };
@@ -410,6 +486,10 @@ export async function enrichSubstackUrl(value, options = {}) {
         identity.canonicalUrl,
         fetchImpl,
         'text/html',
+        2_000_000,
+        true,
+        null,
+        true,
       );
       const metadata = pageMetadata(page.body);
       const resolved = [metadata.canonical, metadata['og:url'], page.url]
@@ -421,11 +501,38 @@ export async function enrichSubstackUrl(value, options = {}) {
           sourceUrl: identity.sourceUrl,
           platformItemId: identity.platformItemId,
         };
+      else {
+        const custom = publicWebsiteUrl(page.url);
+        const canonical = publicWebsiteUrl(
+          metadata.canonical || metadata['og:url'],
+        );
+        const path =
+          custom && /^\/p\/([a-z0-9-]+)\/?$/i.exec(new URL(custom).pathname);
+        if (
+          custom &&
+          canonical &&
+          path &&
+          new URL(custom).hostname === new URL(canonical).hostname &&
+          new URL(custom).pathname === new URL(canonical).pathname
+        )
+          identity = {
+            ...identity,
+            slug: path[1],
+            customHost: new URL(custom).hostname,
+          };
+      }
     }
-    if (identity.slug && identity.publication) {
+    if (identity.slug && (identity.publication || identity.customHost)) {
+      const host = identity.publication
+        ? `${identity.publication}.substack.com`
+        : identity.customHost;
       const response = await boundedGet(
-        `https://${identity.publication}.substack.com/api/v1/posts/${encodeURIComponent(identity.slug)}`,
+        `https://${host}/api/v1/posts/${encodeURIComponent(identity.slug)}`,
         fetchImpl,
+        'application/json',
+        2_000_000,
+        true,
+        identity.customHost,
       );
       const result = articleResult(JSON.parse(response.body), identity);
       if (result) return result;
