@@ -1,7 +1,17 @@
 # Reddit complete capture integration plan
 
-Status: proposed implementation plan for after the Supabase-to-Fastify migration  
-Last researched: 2026-09-11
+Status: partial implementation in PR #18; complete Data API path remains gated  
+Last researched: 2026-09-12
+
+The credential-free implementation now reads Reddit's public Atom feed for the
+post body, available preview media/outbound link, and comments. This was tested
+on all four supplied URLs and stored in the isolated test database. Feed
+coverage is marked partial because it may omit older comments, reply
+relationships, and full gallery or native-video media. The previous app's
+Defuddle-on-HTML approach now receives Reddit's network-security page here;
+the old `/.json` route returns 403. oEmbed remains the title/author fallback
+when the feed is unavailable. The outcome below remains the target for approved
+Data API access rather than a claim about the public-feed result.
 
 ## 1. Outcome
 
@@ -75,8 +85,9 @@ these again at implementation time because they can change:
 Do not make undocumented public page JSON, browser cookies, logged-in scraping,
 or a third-party Reddit mirror the production dependency. Reddit's public web
 page returned an anti-bot challenge for all four supplied links during this
-research. A generic Open Graph/oEmbed result may be used as a root-post fallback
-only; it cannot claim complete thread capture.
+research. Reddit's public Atom feed can supply a partial, credential-free
+capture; oEmbed provides a title/author fallback. Neither can claim complete
+thread capture.
 
 ## 3. Supplied acceptance fixtures
 

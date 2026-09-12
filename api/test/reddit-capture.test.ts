@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRedditClient } from '../src/capture/reddit/client.js';
 import { normalizeRedditListing } from '../src/capture/reddit/extract.js';
+import { normalizeRedditFeed } from '../src/capture/reddit/feed.js';
 import { buildApp } from '../src/app.js';
 import type { Database } from '../src/db.js';
 
@@ -62,8 +63,32 @@ test('expands continuation at its declared position and keeps single image and n
   assert.equal(video.payload.media?.[0]?.thumbnailSourceUrl, 'https://preview.redd.it/thumb.jpg');
 });
 
+test('normalizes an Atom feed post body, preview image, outbound video, and comments', () => {
+  const xml = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
+    <entry><id>t3_abc123</id><title>Post title</title><published>2026-09-01T12:00:00Z</published>
+      <author><name>/u/poster</name></author>
+      <link href="https://www.reddit.com/r/test/comments/abc123/post_title/"/>
+      <content type="html">&lt;table&gt;&lt;tr&gt;&lt;td&gt;&lt;img src="https://preview.redd.it/cover.jpg"/&gt;&lt;/td&gt;
+        &lt;td&gt;&lt;div class="md"&gt;&lt;p&gt;Post body.&lt;/p&gt;&lt;/div&gt;
+        &lt;a href="https://www.youtube.com/watch?v=abc123"&gt;[link]&lt;/a&gt;&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</content>
+    </entry>
+    <entry><id>t1_c1</id><title>Reply</title><author><name>/u/replier</name></author>
+      <content type="html">&lt;div class="md"&gt;&lt;p&gt;First comment.&lt;/p&gt;&lt;/div&gt;</content>
+    </entry></feed>`;
+  const result = normalizeRedditFeed(identity, xml);
+  assert.equal(result.payload.content?.text, 'Post title\n\nPost body.');
+  assert.equal(result.payload.author?.handle, 'u/poster');
+  assert.equal(result.payload.media?.[0]?.sourceUrl, 'https://preview.redd.it/cover.jpg');
+  assert.equal(result.payload.links?.[0]?.url, 'https://www.youtube.com/watch?v=abc123');
+  assert.equal(result.payload.comments?.items[0]?.text, 'First comment.');
+  assert.equal(result.payload.comments?.items[0]?.author?.handle, 'u/replier');
+  assert.equal(result.payload.comments?.truncated, true);
+  assert.equal(result.processStatus, 'partial');
+});
+
 test('uses a partial public preview without OAuth and rejects off-domain redirects', async () => {
   const disabled = createRedditClient({ enabled: false }, async (url) => {
+    if (String(url).includes('/.rss')) return new Response(null, { status: 429 });
     assert.match(String(url), /\/oembed\?url=/);
     return Response.json({ provider_name: 'reddit', title: 'Public title', author_name: 'testauthor' });
   });

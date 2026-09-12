@@ -2,6 +2,7 @@ import { Agent, fetch as undiciFetch } from 'undici';
 import { ApiError } from '../../errors.js';
 import { createPinnedLookup, validateRemoteUrl } from '../../media/download.js';
 import { normalizeRedditListing, normalizeRedditOEmbed } from './extract.js';
+import { normalizeRedditFeed } from './feed.js';
 
 type Thing = { kind?: string; data?: { children?: string[]; replies?: { data?: { children?: Thing[] } } } };
 const HOSTS = new Set(['reddit.com', 'www.reddit.com', 'old.reddit.com', 'new.reddit.com', 'np.reddit.com', 'redd.it']);
@@ -142,13 +143,23 @@ export function createRedditClient(config: RedditConfig, fetcher: typeof fetch =
   async function capture(sourceUrl: string) {
     const id = await resolve(sourceUrl);
     if (!config.enabled) {
+      const identity = { platform: 'reddit' as const, objectType: 'post' as const,
+        platformItemId: id, sourceUrl, canonicalUrl: `https://www.reddit.com/comments/${id}/` };
+      try {
+        const feed = await fetcher(`https://www.reddit.com/r/all/comments/${id}/.rss?limit=100`, {
+          signal: AbortSignal.timeout(10_000), headers: { 'User-Agent': agent, Accept: 'application/atom+xml' },
+        });
+        if (feed.ok && /(?:atom\+xml|application\/xml|text\/xml)/i.test(feed.headers.get('content-type') || '')) {
+          const body = await feed.text();
+          if (Buffer.byteLength(body) <= MAX_RESPONSE_BYTES) return normalizeRedditFeed(identity, body);
+        }
+      } catch { /* Public feeds are best effort; oEmbed remains the fallback. */ }
       const permalink = `https://www.reddit.com/r/all/comments/${id}/`;
       const url = `https://www.reddit.com/oembed?url=${encodeURIComponent(permalink)}`;
       const response = await fetcher(url, { signal: AbortSignal.timeout(10_000),
         headers: { 'User-Agent': agent } });
       if (!response.ok) throw new ApiError(502, 'REDDIT_POST_UNAVAILABLE', 'Reddit public preview is unavailable');
-      return normalizeRedditOEmbed({ platform: 'reddit', objectType: 'post', platformItemId: id,
-        sourceUrl, canonicalUrl: `https://www.reddit.com/comments/${id}/` }, await readJson(response));
+      return normalizeRedditOEmbed(identity, await readJson(response));
     }
     const listings = await api(`/comments/${id}.json?raw_json=1&limit=500&depth=32`);
     const expanded: Thing[] = [];

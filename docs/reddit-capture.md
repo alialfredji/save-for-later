@@ -3,21 +3,28 @@
 Reddit capture saves a local receipt before enrichment. Pasted post permalinks,
 `redd.it` links, and `/r/{subreddit}/s/{token}` shares are recognized. The exact
 submitted URL remains `sourceUrl`. With no Reddit Data API credentials, the
-server resolves the stable post ID and reads Reddit's public oEmbed preview for
-the title and author. This is marked `partial`: it does not contain the post
-body, media, outbound link, or comments. If approved Data API access is enabled,
+server resolves the stable post ID and reads the public Atom feed for the post.
+When Reddit serves the feed, capture includes the title, post body, author,
+preview image, outbound link, and available comments. The feed does not promise
+all comments, reply relationships, full gallery media, or a playable native
+video, so capture is marked `partial`. If Reddit blocks or rate-limits the feed,
+the server falls back to the public oEmbed title and author preview. That
+fallback is also marked `partial` and has no body, media, or comments. If
+approved Data API access is enabled,
 the same route returns canonical root content, ordered images, outbound links,
 and a bounded comment tree. The route uses the app's existing bearer token;
 Reddit OAuth credentials never go into the mobile app.
 
-The public path reads only oEmbed's title and author fields; it does not store
-or render the returned embed HTML. Reddit's [Embeds Terms](https://redditinc.com/policies/embeds-terms)
-should be reviewed alongside the Data API terms before distributing this app.
+The public fallback reads only oEmbed's title and author fields; it does not
+store or render the returned embed HTML. Reddit's
+[Embeds Terms](https://redditinc.com/policies/embeds-terms) and other applicable
+terms should be reviewed before distributing this app.
 
 ## Access gate
 
-Full Data API extraction is **off by default**. Public preview capture works
-without Reddit OAuth credentials. Keep `REDDIT_ENABLED=false` until Reddit has
+Full Data API extraction is **off by default**. Public feed capture works
+without Reddit OAuth credentials when Reddit serves the feed. Keep
+`REDDIT_ENABLED=false` until Reddit has
 approved this application's intended use and the applicable grant, limits,
 retention, and deletion terms have been recorded outside this repository.
 Reddit's [Data API terms](https://redditinc.com/policies/data-api-terms) and
@@ -44,8 +51,9 @@ them.
 Run `API_URL=... API_TOKEN=... npm --prefix mobile run test:reddit:live` to query
 the four URLs in `docs/links.md`. The script prints IDs, status, media order,
 comment counts, truncation, and issue codes, without printing post/comment text
-or credentials. With the switch off, all four should report `partial` with
-`REDDIT_PREVIEW_ONLY` and a real title/author, but no media or comments.
+or credentials. With the switch off, a successful feed response reports
+`REDDIT_FEED_THREAD_PARTIAL` with body, available image/link, and comments.
+When the feed is unavailable, `REDDIT_PREVIEW_ONLY` means title/author only.
 Deterministic API and mobile tests use mocked HTTP and do not call Reddit.
 
 ## Isolated Expo Web test stack
@@ -74,10 +82,11 @@ not the actual token. Do not publish this proxy or bind it to a public network.
 
 The four examples in `docs/links.md` can be pasted with **Add new**. Each saves
 immediately to this stack's PostgreSQL database, then gets a partial public
-preview with its title and author. If Reddit cannot provide a preview, the
-receipt remains retryable. Once approved Data API access and credentials are
-present, set `REDDIT_ENABLED=true`, restart the API container, and use **Retry
-missing context** on existing items for body, media, and comments. Expo Web
+feed capture when available. If Reddit cannot provide the feed, the app uses
+the title/author preview; if that also fails, the receipt remains retryable.
+Once approved Data API access and credentials are present, set
+`REDDIT_ENABLED=true`, restart the API container, and use **Retry missing
+context** on existing items for a fuller media and comment tree. Expo Web
 covers paste, storage, display, and retry. An iOS build is only needed to
 verify the native share extension or other native behaviors.
 
