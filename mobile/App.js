@@ -428,10 +428,12 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
   const [apiUrl, setApiUrl] = useState(initialConfig.apiUrl || '');
   const [token, setToken] = useState(initialConfig.token || '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
+    setError('');
     try {
       if (!(await checkApiConnection({ apiUrl, token: token.trim() }))) {
         throw new Error('The API URL or access token was rejected.');
@@ -439,7 +441,8 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
       const config = await saveApiConfig({ apiUrl, token });
       onSaved(config);
     } catch (saveError) {
-      Alert.alert('Could not connect', saveError.message);
+      if (Platform.OS === 'web') setError(saveError.message);
+      else Alert.alert('Could not connect', saveError.message);
     } finally {
       setSaving(false);
     }
@@ -489,9 +492,11 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
           value={token}
         />
         <Text style={styles.emptyBody}>
-          The token is stored in the device keychain and is never bundled in the
-          app.
+          {Platform.OS === 'web'
+            ? 'For this web session, the token is kept only in memory and is cleared when the page reloads.'
+            : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
+        {error ? <Text style={styles.emptyBody}>{error}</Text> : null}
       </View>
     </SafeAreaView>
   );
@@ -510,19 +515,43 @@ function CapturedContext({ item }) {
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
   const articles = payload.articles || [];
+  const engagement = Object.entries(payload.engagement || {})
+    .filter(([key, value]) => key !== 'capturedAt' && value != null)
+    .map(
+      ([key, value]) =>
+        `${key[0].toUpperCase()}${key.slice(1)}: ${value.toLocaleString()}`,
+    );
+  const followers = payload.author?.followers;
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
     comments.length === 0 &&
     links.length === 0 &&
-    articles.length === 0
+    articles.length === 0 &&
+    engagement.length === 0 &&
+    followers == null
   ) {
     return null;
   }
 
   return (
     <View style={styles.contextArea}>
+      {(engagement.length > 0 || followers != null) && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Engagement</Text>
+          {engagement.map((stat) => (
+            <Text key={stat} style={styles.contextText}>
+              {stat}
+            </Text>
+          ))}
+          {followers != null && (
+            <Text style={styles.contextText}>
+              Author followers: {followers.toLocaleString()}
+            </Text>
+          )}
+        </View>
+      )}
       {media.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Media</Text>
@@ -566,7 +595,13 @@ function CapturedContext({ item }) {
 
       {comments.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Comments</Text>
+          <Text style={styles.contextLabel}>
+            Comments ({comments.length} captured
+            {payload.comments?.reportedCount != null
+              ? ` of ${payload.comments.reportedCount} reported`
+              : ''}
+            )
+          </Text>
           {comments.map((comment, index) => (
             <View key={`${comment.id || 'comment'}-${index}`}>
               {(comment.author?.name || comment.likes != null) && (
