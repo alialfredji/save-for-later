@@ -708,6 +708,7 @@ export async function enrichYouTubeUrl(value, options = {}) {
     }
     return {
       ...extractCommunityPost(initialData, identity),
+      rawSources: { publicPage: initialData },
       identity,
       resolvedUrl: response.url || identity.canonicalUrl,
       capturedAt,
@@ -732,7 +733,8 @@ export async function enrichYouTubeUrl(value, options = {}) {
     player?.videoDetails ? player : freshPlayer || {},
     identity,
   );
-  result = mergeOEmbed(result, await fetchOEmbed(identity, fetchImpl));
+  const oembed = await fetchOEmbed(identity, fetchImpl);
+  result = mergeOEmbed(result, oembed);
   const track = chooseCaptionTrack(
     captionTracks(freshPlayer).length > 0
       ? captionTracks(freshPlayer)
@@ -770,6 +772,7 @@ export async function enrichYouTubeUrl(value, options = {}) {
 
   return {
     ...result,
+    rawSources: { publicPagePlayer: player, freshPlayer, oembed },
     resolvedUrl: response.url || identity.canonicalUrl,
     capturedAt,
     extractor: { name: 'youtube', version: 1, source: 'public_page' },

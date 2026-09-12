@@ -307,5 +307,8 @@ export function writableSavedItem(item) {
     annotation: normalized.annotation,
     payload: normalized.payload,
     tags: normalized.tags,
+    ...(normalized._rawExtraction
+      ? { rawExtraction: normalized._rawExtraction }
+      : {}),
   };
 }
