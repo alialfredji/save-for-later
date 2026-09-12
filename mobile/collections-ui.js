@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { SourceIcon } from './source-icon';
 
 const INK = '#1d1d1f';
 const MUTED = '#777773';
@@ -63,7 +64,7 @@ export function CollectionSheet({ title, note, onClose, children }) {
   );
 }
 
-export function Choice({ label, count, selected, onPress, action }) {
+export function Choice({ label, count, selected, onPress, action, icon }) {
   return (
     <View style={styles.choiceWrap}>
       <Pressable
@@ -72,6 +73,7 @@ export function Choice({ label, count, selected, onPress, action }) {
         onPress={onPress}
         style={styles.choice}
       >
+        {icon ? <View style={styles.choiceIcon}>{icon}</View> : null}
         <Text numberOfLines={1} style={styles.choiceText}>
           {label}
         </Text>
@@ -321,6 +323,7 @@ export function PlatformPicker({ platforms, selected, onSelect, onClose }) {
         <Choice
           key={platform.id}
           label={platformLabel(platform.id)}
+          icon={<SourceIcon platform={platform.id} />}
           count={platform.itemCount}
           selected={selected === platform.id}
           onPress={() => onSelect(platform.id)}
@@ -377,6 +380,7 @@ const styles = StyleSheet.create({
     gap: 9,
     paddingHorizontal: 3,
   },
+  choiceIcon: { width: 20, alignItems: 'center' },
   choiceText: { flex: 1, color: INK, fontSize: 14 },
   count: { color: MUTED, fontSize: 12 },
   delete: { padding: 10 },

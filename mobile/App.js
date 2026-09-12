@@ -104,6 +104,7 @@ import {
   PlatformPicker,
   platformLabel,
 } from './collections-ui';
+import { SourceIcon } from './source-icon';
 
 const EMPTY_SHARE_STATE = {
   clearSharedPayloads: () => {},
@@ -428,17 +429,6 @@ function NotePreview({ item, listName, showList, onPress, onMore }) {
     ? body.slice(title.length).trim()
     : body;
   const tags = item.tags || [];
-  const marks = {
-    substack: 'S',
-    reddit: 'r',
-    threads: '@',
-    linkedin: 'in',
-    instagram: '◎',
-    youtube: '▶',
-    tiktok: '♪',
-    twitter: 'X',
-    x: 'X',
-  };
   const isNote = item.itemType === 'note';
   const isLink = item.itemType === 'link';
   const sourceName = isNote
@@ -473,9 +463,7 @@ function NotePreview({ item, listName, showList, onPress, onMore }) {
       >
         <View style={styles.previewSourceLine}>
           <View style={styles.previewMark}>
-            <Text style={styles.previewMarkText}>
-              {isNote ? '✎' : isLink ? '↗' : marks[item.platform] || '↗'}
-            </Text>
+            <SourceIcon itemType={item.itemType} platform={item.platform} />
           </View>
           <Text style={styles.previewSource} numberOfLines={1}>
             {sourceName}
@@ -2961,7 +2949,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#e9e9e6',
   },
-  previewMarkText: { color: '#444440', fontSize: 12, fontWeight: '700' },
   previewSource: { flex: 1, color: '#646460', fontSize: 12, fontWeight: '600' },
   previewMore: {
     width: 29,
