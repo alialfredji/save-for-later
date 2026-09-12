@@ -34,6 +34,36 @@ services:
         max-size: 10m
         max-file: "3"
 
+  auth:
+    image: quay.io/keycloak/keycloak:26.7.3
+    container_name: ps-later-auth
+    command: ["start"]
+    restart: unless-stopped
+    env_file:
+      - ../../secrets/apps/later_auth.env
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/later_auth
+      KC_DB_USERNAME: later_auth
+      KC_HOSTNAME: https://later-auth.alfredji.com
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+    networks:
+      - edge
+      - database
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 90s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
 networks:
   edge:
     external: true
