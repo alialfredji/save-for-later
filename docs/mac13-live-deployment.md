@@ -55,7 +55,7 @@ Official setup: https://help.openai.com/en/articles/12584461-developer-mode-apps
 
 With a free Apple ID, an installed native development or ad hoc build expires after seven days. No Expo release command changes Apple's signing period. For a durable home-screen icon today, open `https://later.alfredji.com` in Safari on the iPhone, use **Share → Add to Home Screen**, then enter the API URL and token above. This is the web app; the web token must be pasted again when the page reloads.
 
-For the native app, connect the iPhone to this Mac, trust the computer, and run from the repository:
+For the native app, connect the iPhone to this Mac, trust the computer, and run from the release worktree at `/Users/alialfredji/dev/vibe-code/2026-mobile-application-deploy`:
 
 ```sh
 rtk npm ci --prefix mobile
