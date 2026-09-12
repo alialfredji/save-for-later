@@ -1,0 +1,1522 @@
+import { useEffect, useState } from 'react';
+import { FontAwesome6, Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
+import * as Linking from 'expo-linking';
+import {
+  ActivityIndicator,
+  Alert,
+  Animated,
+  Image,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import {
+  SafeAreaView,
+  useSafeAreaInsets,
+} from 'react-native-safe-area-context';
+
+import {
+  authenticatedFileSource,
+  fileUrl,
+  getApiConfig,
+  webStoredImageUrl,
+} from '../lib/api';
+import { deleteSavedItem, updateSavedItem } from '../lib/local-first';
+import { copyNoteImage, saveNoteImages } from '../lib/note-image-actions';
+import { noteDetailModel, videoPosterSize } from '../lib/note-detail-model.mjs';
+import { noteDetailMarkdown } from '../lib/note-detail-markdown.mjs';
+
+const COLORS = {
+  background: '#f7f7f5',
+  paper: '#ffffff',
+  text: '#1d1d1f',
+  secondary: '#555552',
+  muted: '#777773',
+  line: '#e5e5e1',
+  error: '#a63d36',
+};
+
+const PLATFORM_ICONS = {
+  instagram: 'instagram',
+  linkedin: 'linkedin',
+  reddit: 'reddit',
+  substack: 'newspaper',
+  threads: 'threads',
+  tiktok: 'tiktok',
+  twitter: 'x-twitter',
+  youtube: 'youtube',
+};
+
+function softHaptic() {
+  Haptics.selectionAsync().catch(() => {});
+}
+
+function successHaptic() {
+  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+    () => {},
+  );
+}
+
+function showError(title, message) {
+  if (Platform.OS === 'web') window.alert(`${title}\n${message}`);
+  else Alert.alert(title, message);
+}
+
+function formatDate(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function formatMetric(value) {
+  if (value >= 1_000_000)
+    return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}m`;
+  if (value >= 10_000)
+    return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`;
+  return value.toLocaleString();
+}
+
+function MediaImage({
+  entry,
+  accessibilityLabel,
+  hideUnavailable = false,
+  style,
+  resizeMode = 'cover',
+}) {
+  const [webUri, setWebUri] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const storagePath = entry?.storagePath || entry?.thumbnailStoragePath;
+  const sourceUrl = entry?.sourceUrl || entry?.thumbnailSourceUrl;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !storagePath) return undefined;
+    let active = true;
+    let objectUrl;
+    webStoredImageUrl(storagePath)
+      .then((url) => {
+        if (active) {
+          objectUrl = url;
+          setWebUri(url);
+        } else URL.revokeObjectURL(url);
+      })
+      .catch(() => active && setFailed(true));
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [storagePath]);
+
+  const source =
+    Platform.OS === 'web' && storagePath
+      ? webUri
+        ? { uri: webUri }
+        : null
+      : authenticatedFileSource(storagePath, sourceUrl);
+  return (
+    <View style={[styles.imageSurface, style]}>
+      {source && !failed ? (
+        <Image
+          accessibilityLabel={
+            accessibilityLabel || entry?.altText || 'Saved image'
+          }
+          onError={() => {
+            setFailed(true);
+            setLoading(false);
+          }}
+          onLoadEnd={() => setLoading(false)}
+          resizeMode={resizeMode}
+          source={source}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      {loading && !failed && (source || storagePath) ? (
+        <ActivityIndicator color={COLORS.muted} size="small" />
+      ) : null}
+      {!hideUnavailable && (failed || (!source && !storagePath)) ? (
+        <View style={styles.imageUnavailable}>
+          <Ionicons color={COLORS.muted} name="image-outline" size={22} />
+          <Text style={styles.imageUnavailableText}>Image unavailable</Text>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+function EmptyState({ icon, title, detail }) {
+  return (
+    <View style={styles.emptyState}>
+      <Ionicons color="#a3a3a0" name={icon} size={31} />
+      <Text style={styles.emptyTitle}>{title}</Text>
+      {detail ? <Text style={styles.emptyDetail}>{detail}</Text> : null}
+    </View>
+  );
+}
+
+function ImageGrid({ entries, onPress }) {
+  const { width } = useWindowDimensions();
+  const tileWidth = Math.max(110, (Math.min(width, 760) - 50) / 2);
+  return (
+    <View style={styles.imageGrid}>
+      {entries.map((entry, index) => (
+        <Pressable
+          key={`${entry.id || entry.sourceUrl || entry.storagePath}-${index}`}
+          accessibilityLabel={`View image ${index + 1}`}
+          accessibilityRole="button"
+          onPress={() => {
+            softHaptic();
+            onPress(index);
+          }}
+          style={({ pressed }) => [pressed && styles.pressed]}
+        >
+          <MediaImage
+            entry={entry}
+            accessibilityLabel={
+              entry.altText || `Image ${index + 1} of ${entries.length}`
+            }
+            style={{ width: tileWidth, height: tileWidth, borderRadius: 13 }}
+          />
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function InfoRow({ label, value, onPress }) {
+  if (value === null || value === undefined || value === '') return null;
+  return (
+    <View style={styles.infoRow}>
+      <Text style={styles.infoLabel}>{label}</Text>
+      {onPress ? (
+        <Pressable accessibilityRole="link" onPress={onPress}>
+          <Text numberOfLines={2} style={[styles.infoValue, styles.infoLink]}>
+            {value}
+          </Text>
+        </Pressable>
+      ) : (
+        <Text selectable style={styles.infoValue}>
+          {value}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export default function NoteDetailScreen({
+  item,
+  onBack,
+  onDelete,
+  onEdit,
+  onRetry,
+  onRetryTranscript,
+  onUpdate,
+}) {
+  const model = noteDetailModel(item);
+  const insets = useSafeAreaInsets();
+  const { width: screenWidth, height: screenHeight } = useWindowDimensions();
+  const [tab, setTab] = useState(model.tabs[0]);
+  const activeTab = model.tabs.includes(tab) ? tab : model.tabs[0];
+  const [viewer, setViewer] = useState(null);
+  const [viewerDrag] = useState(() => new Animated.Value(0));
+  const closeViewer = () => {
+    viewerDrag.setValue(0);
+    setViewer(null);
+  };
+  const [viewerPan] = useState(() =>
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, gesture) =>
+        gesture.dy > 10 && gesture.dy > Math.abs(gesture.dx) * 1.25,
+      onPanResponderMove: (_, gesture) =>
+        viewerDrag.setValue(Math.max(0, gesture.dy)),
+      onPanResponderRelease: (_, gesture) => {
+        if (gesture.dy > 100 || (gesture.dy > 35 && gesture.vy > 1)) {
+          viewerDrag.setValue(0);
+          setViewer(null);
+          softHaptic();
+        } else {
+          Animated.spring(viewerDrag, {
+            toValue: 0,
+            useNativeDriver: true,
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () =>
+        Animated.spring(viewerDrag, {
+          toValue: 0,
+          useNativeDriver: true,
+        }).start(),
+    }),
+  );
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState(null);
+  const [feedback, setFeedback] = useState('');
+  const [tagText, setTagText] = useState('');
+  const [addingTag, setAddingTag] = useState(false);
+  const [savingTag, setSavingTag] = useState(false);
+  const viewerEntries =
+    viewer?.kind === 'own'
+      ? model.ownImages
+      : viewer?.kind === 'article'
+        ? (model.articles[viewer.articleIndex]?.media || []).filter(
+            (entry) => entry.type === 'image',
+          )
+        : model.images;
+  const activeImage = viewerEntries[viewer?.index || 0];
+
+  useEffect(() => {
+    if (!feedback) return undefined;
+    const timer = setTimeout(() => setFeedback(''), 1800);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const copyText = async (value, successMessage) => {
+    try {
+      await Clipboard.setStringAsync(value);
+      successHaptic();
+      setFeedback(successMessage);
+    } catch {
+      showError('Could not copy', 'Please try again.');
+    }
+  };
+
+  const openUrl = async (url) => {
+    if (!url) return;
+    try {
+      const parsed = new URL(url);
+      if (!['http:', 'https:'].includes(parsed.protocol)) {
+        throw new Error('Unsupported link');
+      }
+      await Linking.openURL(parsed.toString());
+      softHaptic();
+    } catch {
+      showError('Could not open link', 'This link could not be opened.');
+    }
+  };
+
+  const copyImage = async () => {
+    if (!activeImage || busy) return;
+    setBusy(true);
+    try {
+      await copyNoteImage(activeImage);
+      successHaptic();
+      setFeedback('Image copied');
+    } catch (error) {
+      showError('Could not copy image', error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveImages = async (entries) => {
+    if (!entries.length || busy) return;
+    setBusy(true);
+    setProgress({ done: 0, total: entries.length });
+    try {
+      const result = await saveNoteImages(entries, (done, total) => {
+        setProgress({ done, total });
+      });
+      if (result.saved) successHaptic();
+      if (result.failed) {
+        showError(
+          'Some images could not be saved',
+          `${result.saved} saved, ${result.failed} failed. You can try again from the gallery.`,
+        );
+      } else
+        setFeedback(
+          `${result.saved} ${result.saved === 1 ? 'image' : 'images'} saved`,
+        );
+    } catch (error) {
+      showError('Could not save images', error.message);
+    } finally {
+      setBusy(false);
+      setProgress(null);
+    }
+  };
+
+  const saveTags = async (nextTags) => {
+    if (savingTag) return;
+    setSavingTag(true);
+    try {
+      const updated = await updateSavedItem(item, { tags: nextTags });
+      onUpdate(updated);
+      softHaptic();
+    } catch (error) {
+      showError('Could not update tags', error.message);
+    } finally {
+      setSavingTag(false);
+    }
+  };
+
+  const addTag = async () => {
+    const value = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
+    if (!value || savingTag) return;
+    if (
+      !(item.tags || []).some(
+        (tagName) => tagName.toLowerCase() === value.toLowerCase(),
+      )
+    ) {
+      await saveTags([...(item.tags || []), value]);
+    }
+    setAddingTag(false);
+    setTagText('');
+  };
+
+  const confirmDelete = () => {
+    Alert.alert(
+      `Delete ${model.isPersonal ? 'note' : 'saved item'}?`,
+      'This cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteSavedItem(item);
+              successHaptic();
+              onDelete(item._localId);
+            } catch (error) {
+              showError('Could not delete', error.message);
+            }
+          },
+        },
+      ],
+    );
+  };
+
+  const openMenu = () => {
+    Alert.alert('Saved item', undefined, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Copy as Markdown',
+        onPress: async () => {
+          try {
+            await getApiConfig();
+            await copyText(
+              noteDetailMarkdown(item, { resolveMediaUrl: fileUrl }),
+              'Markdown copied',
+            );
+          } catch {
+            showError('Could not copy', 'Please try again.');
+          }
+        },
+      },
+      {
+        text: model.isPersonal ? 'Delete note' : 'Delete saved item',
+        style: 'destructive',
+        onPress: confirmDelete,
+      },
+    ]);
+  };
+
+  const posterSize = videoPosterSize(
+    item,
+    Math.min(screenWidth - 40, 720),
+    screenHeight,
+  );
+  const transcript =
+    model.transcript?.text ||
+    (item.payload?.media || [])
+      .map((entry) => entry.transcript?.text)
+      .filter(Boolean)
+      .join('\n\n');
+  const poster =
+    model.thumbnail?.type === 'video'
+      ? model.thumbnail.thumbnailStoragePath ||
+        model.thumbnail.thumbnailSourceUrl
+        ? {
+            ...model.thumbnail,
+            storagePath: model.thumbnail.thumbnailStoragePath,
+            sourceUrl: model.thumbnail.thumbnailSourceUrl,
+          }
+        : null
+      : model.thumbnail;
+
+  return (
+    <SafeAreaView
+      style={styles.screen}
+      edges={['top', 'right', 'bottom', 'left']}
+    >
+      <View style={styles.header}>
+        <Pressable
+          accessibilityLabel="Back to saved items"
+          accessibilityRole="button"
+          hitSlop={10}
+          onPress={onBack}
+          style={styles.headerSide}
+        >
+          <Ionicons color={COLORS.text} name="chevron-back" size={24} />
+        </Pressable>
+        <View style={styles.headerIdentity}>
+          <FontAwesome6
+            color={COLORS.text}
+            name={
+              model.isPersonal
+                ? 'note-sticky'
+                : item.itemType === 'link'
+                  ? 'link'
+                  : PLATFORM_ICONS[item.platform] || 'link'
+            }
+            size={16}
+          />
+          <Text numberOfLines={1} style={styles.headerTitle}>
+            {model.sourceName}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityLabel="More options"
+          accessibilityRole="button"
+          hitSlop={8}
+          onPress={openMenu}
+          style={[styles.headerSide, styles.headerRight]}
+        >
+          <Ionicons color={COLORS.text} name="ellipsis-horizontal" size={24} />
+        </Pressable>
+      </View>
+
+      <View style={styles.tabLine}>
+        <ScrollView
+          horizontal
+          contentContainerStyle={styles.tabs}
+          showsHorizontalScrollIndicator={false}
+        >
+          {model.tabs.map((name) => (
+            <Pressable
+              key={name}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === name }}
+              onPress={() => {
+                softHaptic();
+                setTab(name);
+              }}
+              style={[styles.tab, activeTab === name && styles.tabActive]}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  activeTab === name && styles.tabTextActive,
+                ]}
+              >
+                {name}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+      </View>
+
+      <ScrollView
+        key={`${item._localId}-${activeTab}`}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        {activeTab === 'Read' ? (
+          <View>
+            {model.metrics.length ? (
+              <View style={styles.engagement}>
+                {model.metrics.map((metric) => (
+                  <View
+                    key={metric.key}
+                    accessible
+                    accessibilityLabel={`${metric.value.toLocaleString()} ${metric.label}`}
+                    accessibilityRole="text"
+                    style={styles.metric}
+                  >
+                    <Ionicons
+                      color={COLORS.muted}
+                      name={metric.icon}
+                      size={17}
+                    />
+                    <Text style={styles.metricNumber}>
+                      {formatMetric(metric.value)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+            {model.title ? (
+              <Text selectable style={styles.title}>
+                {model.title}
+              </Text>
+            ) : null}
+            {model.description ? (
+              <Text selectable style={styles.description}>
+                {model.description}
+              </Text>
+            ) : null}
+            {model.body ? (
+              <Text selectable style={styles.body}>
+                {model.body}
+              </Text>
+            ) : !model.title && !model.description ? (
+              <EmptyState
+                icon="document-text-outline"
+                title="Nothing to read yet"
+                detail={
+                  item.processStatus === 'processing'
+                    ? 'Finishing capture…'
+                    : undefined
+                }
+              />
+            ) : null}
+            {item.processStatus === 'processing' ? (
+              <View style={styles.processing}>
+                <ActivityIndicator color={COLORS.muted} size="small" />
+                <Text style={styles.processingText}>Adding more detail…</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
+        {activeTab === 'Notes' ? (
+          <View>
+            {model.ownText ? (
+              <Text selectable style={styles.noteBody}>
+                {model.ownText}
+              </Text>
+            ) : null}
+            {model.ownImages.length ? (
+              <View style={model.ownText ? styles.personalImages : null}>
+                {model.ownImages.length > 1 ? (
+                  <View style={styles.sectionBar}>
+                    <View />
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={busy}
+                      onPress={() => saveImages(model.ownImages)}
+                      style={styles.textAction}
+                    >
+                      <Ionicons
+                        color={COLORS.secondary}
+                        name="download-outline"
+                        size={17}
+                      />
+                      <Text style={styles.textActionLabel}>Save all</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+                <ImageGrid
+                  entries={model.ownImages}
+                  onPress={(index) => setViewer({ kind: 'own', index })}
+                />
+              </View>
+            ) : null}
+            {!model.ownText &&
+            !model.ownImages.length &&
+            !(item.tags || []).length ? (
+              <EmptyState
+                icon="document-text-outline"
+                title="No notes yet"
+                detail="Add text or images from the button below."
+              />
+            ) : null}
+            {(item.tags || []).length || addingTag ? (
+              <View style={styles.tagsArea}>
+                <Text style={styles.infoLabel}>Tags</Text>
+                <View style={styles.tags}>
+                  {(item.tags || []).map((tagName) => (
+                    <Pressable
+                      key={tagName}
+                      accessibilityLabel={`Remove ${tagName} tag`}
+                      accessibilityRole="button"
+                      disabled={savingTag}
+                      onPress={() =>
+                        saveTags(
+                          (item.tags || []).filter(
+                            (value) => value !== tagName,
+                          ),
+                        )
+                      }
+                      style={styles.tag}
+                    >
+                      <Text style={styles.tagText}>#{tagName}</Text>
+                      <Ionicons color={COLORS.muted} name="close" size={13} />
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
+            {addingTag ? (
+              <View style={styles.tagEditor}>
+                <TextInput
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoFocus
+                  maxLength={32}
+                  onChangeText={setTagText}
+                  onSubmitEditing={addTag}
+                  placeholder="Tag name"
+                  placeholderTextColor="#8a8a86"
+                  returnKeyType="done"
+                  style={styles.tagInput}
+                  value={tagText}
+                />
+                <Pressable
+                  accessibilityLabel="Save tag"
+                  accessibilityRole="button"
+                  disabled={!tagText.trim() || savingTag}
+                  onPress={addTag}
+                  style={styles.tagSave}
+                >
+                  <Text style={styles.tagSaveText}>Add</Text>
+                </Pressable>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setAddingTag(true)}
+                style={styles.addTag}
+              >
+                <Ionicons color={COLORS.secondary} name="add" size={17} />
+                <Text style={styles.addTagText}>Add tag</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : null}
+
+        {activeTab === 'Images' ? (
+          <View>
+            <View style={styles.sectionBar}>
+              <Text style={styles.sectionCount}>
+                {model.images.length}{' '}
+                {model.images.length === 1 ? 'image' : 'images'}
+              </Text>
+              {model.images.length > 1 ? (
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => saveImages(model.images)}
+                  style={styles.textAction}
+                >
+                  <Ionicons
+                    color={COLORS.secondary}
+                    name="download-outline"
+                    size={17}
+                  />
+                  <Text style={styles.textActionLabel}>Save all</Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <ImageGrid
+              entries={model.images}
+              onPress={(index) => setViewer({ kind: 'source', index })}
+            />
+          </View>
+        ) : null}
+
+        {activeTab === 'Video' ? (
+          <View>
+            {model.sourceUrl ? (
+              <Pressable
+                accessibilityRole="link"
+                accessibilityLabel="Open video on original site"
+                onPress={() => openUrl(model.sourceUrl)}
+                style={({ pressed }) => [
+                  styles.videoThumb,
+                  pressed && styles.pressed,
+                ]}
+              >
+                {poster ? (
+                  <MediaImage
+                    entry={poster}
+                    hideUnavailable
+                    style={[styles.videoImage, posterSize]}
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.videoImage,
+                      styles.videoPlaceholder,
+                      posterSize,
+                    ]}
+                  />
+                )}
+              </Pressable>
+            ) : null}
+            {transcript ? (
+              <View style={styles.transcriptArea}>
+                <View style={styles.sectionBar}>
+                  <Text style={styles.sectionHeading}>Transcript</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => copyText(transcript, 'Transcript copied')}
+                    style={styles.textAction}
+                  >
+                    <Ionicons
+                      color={COLORS.secondary}
+                      name="copy-outline"
+                      size={16}
+                    />
+                    <Text style={styles.textActionLabel}>Copy all</Text>
+                  </Pressable>
+                </View>
+                <Text selectable style={styles.body}>
+                  {transcript}
+                </Text>
+              </View>
+            ) : (
+              <Text style={styles.videoEmptyTranscript}>
+                {model.transcript?.state === 'running' ||
+                model.transcript?.state === 'pending'
+                  ? 'Transcription in progress…'
+                  : 'No transcript yet'}
+              </Text>
+            )}
+            {['failed', 'partial', 'unavailable'].includes(
+              model.transcript?.state,
+            ) ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onRetryTranscript}
+                style={styles.retryAction}
+              >
+                <Text style={styles.retryActionText}>Retry transcription</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {activeTab === 'Comments' ? (
+          <View>
+            {model.comments.map((comment, index) => (
+              <View
+                key={`${comment.id || 'comment'}-${index}`}
+                style={[styles.comment, index > 0 && styles.commentSeparated]}
+              >
+                {comment.author?.name ||
+                comment.author?.handle ||
+                comment.likes != null ? (
+                  <View style={styles.commentTop}>
+                    <Text style={styles.commentAuthor}>
+                      {comment.author?.name || comment.author?.handle || ''}
+                    </Text>
+                    {comment.likes != null ? (
+                      <Text style={styles.commentLikes}>
+                        {formatMetric(comment.likes)} likes
+                      </Text>
+                    ) : null}
+                  </View>
+                ) : null}
+                <Text selectable style={styles.commentText}>
+                  {comment.text}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {activeTab === 'Article' ? (
+          <View>
+            {model.articles.map((article, index) => (
+              <View
+                key={`${article.url || 'article'}-${index}`}
+                style={index ? styles.articleSeparated : null}
+              >
+                <View style={styles.sectionBar}>
+                  <Text style={styles.sectionHeading}>
+                    {article.title || 'Article'}
+                  </Text>
+                  {article.text ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => copyText(article.text, 'Article copied')}
+                      style={styles.textAction}
+                    >
+                      <Ionicons
+                        color={COLORS.secondary}
+                        name="copy-outline"
+                        size={16}
+                      />
+                      <Text style={styles.textActionLabel}>Copy all</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+                {article.text ? (
+                  <Text selectable style={styles.body}>
+                    {article.text}
+                  </Text>
+                ) : (
+                  <EmptyState
+                    icon="document-text-outline"
+                    title="No article text"
+                  />
+                )}
+                {(article.media || []).some(
+                  (entry) => entry.type === 'image',
+                ) ? (
+                  <View style={styles.articleImages}>
+                    <View style={styles.sectionBar}>
+                      <Text style={styles.sectionCount}>Images</Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={busy}
+                        onPress={() =>
+                          saveImages(
+                            (article.media || []).filter(
+                              (entry) => entry.type === 'image',
+                            ),
+                          )
+                        }
+                        style={styles.textAction}
+                      >
+                        <Ionicons
+                          color={COLORS.secondary}
+                          name="download-outline"
+                          size={17}
+                        />
+                        <Text style={styles.textActionLabel}>Save all</Text>
+                      </Pressable>
+                    </View>
+                    <ImageGrid
+                      entries={(article.media || []).filter(
+                        (entry) => entry.type === 'image',
+                      )}
+                      onPress={(mediaIndex) =>
+                        setViewer({
+                          kind: 'article',
+                          articleIndex: index,
+                          index: mediaIndex,
+                        })
+                      }
+                    />
+                  </View>
+                ) : null}
+                {article.url ? (
+                  <Pressable
+                    accessibilityRole="link"
+                    onPress={() => openUrl(article.url)}
+                    style={styles.articleOpen}
+                  >
+                    <Text style={styles.articleOpenText}>Open article</Text>
+                    <Ionicons
+                      color={COLORS.secondary}
+                      name="open-outline"
+                      size={16}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {activeTab === 'Info' ? (
+          <View>
+            <InfoRow label="Saved" value={formatDate(item.createdAt)} />
+            <InfoRow label="Updated" value={formatDate(item.updatedAt)} />
+            <InfoRow
+              label="Published"
+              value={formatDate(item.payload?.content?.createdAt)}
+            />
+            {!model.isPersonal ? (
+              <InfoRow label="Source" value={model.sourceName} />
+            ) : null}
+            {model.sourceUrl ? (
+              <InfoRow
+                label="Original"
+                value={model.sourceUrl}
+                onPress={() => openUrl(model.sourceUrl)}
+              />
+            ) : null}
+            {item.payload?.author?.name || item.payload?.author?.handle ? (
+              <InfoRow
+                label="Author"
+                value={item.payload.author.name || item.payload.author.handle}
+                onPress={
+                  item.payload.author.profileUrl
+                    ? () => openUrl(item.payload.author.profileUrl)
+                    : undefined
+                }
+              />
+            ) : null}
+            {typeof item.payload?.author?.followers === 'number' ? (
+              <InfoRow
+                label="Followers"
+                value={item.payload.author.followers.toLocaleString()}
+              />
+            ) : null}
+            {item.payload?.processing?.issues?.map((issue, index) => (
+              <Text key={`${issue.code}-${index}`} style={styles.issue}>
+                {issue.message}
+              </Text>
+            ))}
+            {['failed', 'partial'].includes(item.processStatus) ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onRetry}
+                style={styles.retryAction}
+              >
+                <Text style={styles.retryActionText}>Retry capture</Text>
+              </Pressable>
+            ) : null}
+            {item._syncError ? (
+              <Text style={styles.issue}>
+                Cloud sync failed: {item._syncError}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
+
+      <View style={styles.dock}>
+        {model.sourceUrl ? (
+          <>
+            <Pressable
+              accessibilityLabel="Open original"
+              accessibilityRole="link"
+              onPress={() => openUrl(model.sourceUrl)}
+              style={({ pressed }) => [
+                styles.openButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons color="#ffffff" name="open-outline" size={17} />
+              <Text style={styles.openText}>Open</Text>
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Copy link"
+              accessibilityRole="button"
+              onPress={() => copyText(model.sourceUrl, 'Link copied')}
+              style={({ pressed }) => [
+                styles.copyButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons color={COLORS.text} name="copy-outline" size={19} />
+              <Text style={styles.copyText}>Copy</Text>
+            </Pressable>
+          </>
+        ) : null}
+        <Pressable
+          accessibilityLabel={model.isPersonal ? 'Edit note' : 'Add to notes'}
+          accessibilityRole="button"
+          onPress={() => {
+            softHaptic();
+            setTab('Notes');
+            onEdit();
+          }}
+          style={({ pressed }) => [
+            model.isPersonal || !model.sourceUrl
+              ? styles.openButton
+              : styles.copyButton,
+            pressed && styles.pressed,
+          ]}
+        >
+          <Ionicons
+            color={
+              model.isPersonal || !model.sourceUrl ? '#ffffff' : COLORS.text
+            }
+            name={model.isPersonal ? 'create-outline' : 'add-circle-outline'}
+            size={19}
+          />
+          <Text
+            style={
+              model.isPersonal || !model.sourceUrl
+                ? styles.openText
+                : styles.copyText
+            }
+          >
+            {model.isPersonal ? 'Edit note' : 'Add note'}
+          </Text>
+        </Pressable>
+      </View>
+
+      {feedback ? (
+        <View style={styles.feedback}>
+          <Text style={styles.feedbackText}>{feedback}</Text>
+        </View>
+      ) : null}
+      {progress ? (
+        <View style={styles.progress}>
+          <ActivityIndicator color={COLORS.text} size="small" />
+          <Text style={styles.progressText}>
+            Saving {progress.done} of {progress.total}
+          </Text>
+        </View>
+      ) : null}
+
+      <Modal
+        animationType="fade"
+        onRequestClose={closeViewer}
+        statusBarTranslucent
+        visible={Boolean(viewer)}
+      >
+        <View
+          style={[
+            styles.viewer,
+            {
+              paddingTop: Math.max(insets.top, 16),
+              paddingBottom: Math.max(insets.bottom, 12),
+              paddingLeft: insets.left,
+              paddingRight: insets.right,
+            },
+          ]}
+        >
+          <View style={styles.viewerHeader}>
+            <Pressable
+              accessibilityLabel="Close image"
+              accessibilityRole="button"
+              onPress={closeViewer}
+              style={styles.viewerIcon}
+            >
+              <Ionicons color="#ffffff" name="close" size={25} />
+            </Pressable>
+            <Text style={styles.viewerCount}>
+              {(viewer?.index || 0) + 1} / {viewerEntries.length}
+            </Text>
+            <View style={styles.viewerIcon} />
+          </View>
+          <Animated.View
+            {...viewerPan.panHandlers}
+            style={[
+              styles.viewerStage,
+              { transform: [{ translateY: viewerDrag }] },
+            ]}
+          >
+            {viewer?.index > 0 ? (
+              <Pressable
+                accessibilityLabel="Previous image"
+                accessibilityRole="button"
+                onPress={() => {
+                  softHaptic();
+                  setViewer({ ...viewer, index: viewer.index - 1 });
+                }}
+                style={styles.viewerPrevious}
+              >
+                <Ionicons color="#ffffff" name="chevron-back" size={27} />
+              </Pressable>
+            ) : null}
+            {activeImage ? (
+              <MediaImage
+                key={`${viewer?.kind}-${viewer?.articleIndex || 0}-${viewer?.index || 0}`}
+                entry={activeImage}
+                accessibilityLabel={
+                  activeImage.altText ||
+                  `Image ${(viewer?.index || 0) + 1} of ${viewerEntries.length}`
+                }
+                resizeMode="contain"
+                style={styles.viewerImage}
+              />
+            ) : null}
+            {viewer?.index < viewerEntries.length - 1 ? (
+              <Pressable
+                accessibilityLabel="Next image"
+                accessibilityRole="button"
+                onPress={() => {
+                  softHaptic();
+                  setViewer({ ...viewer, index: viewer.index + 1 });
+                }}
+                style={styles.viewerNext}
+              >
+                <Ionicons color="#ffffff" name="chevron-forward" size={27} />
+              </Pressable>
+            ) : null}
+          </Animated.View>
+          <View style={styles.viewerActions}>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={copyImage}
+              style={styles.viewerButton}
+            >
+              <Ionicons color="#ffffff" name="copy-outline" size={19} />
+              <Text style={styles.viewerButtonText}>Copy image</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => saveImages(activeImage ? [activeImage] : [])}
+              style={styles.viewerButton}
+            >
+              <Ionicons color="#ffffff" name="download-outline" size={19} />
+              <Text style={styles.viewerButtonText}>Save image</Text>
+            </Pressable>
+          </View>
+          {feedback ? (
+            <View style={styles.viewerFeedback}>
+              <Text style={styles.viewerFeedbackText}>{feedback}</Text>
+            </View>
+          ) : null}
+          {progress ? (
+            <View style={styles.viewerProgress}>
+              <ActivityIndicator color="#ffffff" size="small" />
+              <Text style={styles.viewerFeedbackText}>
+                Saving {progress.done} of {progress.total}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: COLORS.background },
+  header: {
+    height: 54,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+  },
+  headerSide: {
+    minWidth: 52,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerRight: { alignItems: 'flex-end', paddingRight: 12 },
+  headerIdentity: {
+    position: 'absolute',
+    left: 72,
+    right: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  headerTitle: {
+    color: COLORS.text,
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  tabLine: {
+    borderBottomColor: COLORS.line,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  tabs: { alignItems: 'stretch', gap: 24, paddingHorizontal: 20 },
+  tab: {
+    minHeight: 45,
+    justifyContent: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabActive: { borderBottomColor: COLORS.text },
+  tabText: { color: COLORS.muted, fontSize: 14, fontWeight: '500' },
+  tabTextActive: { color: COLORS.text, fontWeight: '600' },
+  content: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 26,
+    paddingBottom: 48,
+  },
+  title: {
+    color: COLORS.text,
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    lineHeight: 32,
+    marginBottom: 18,
+  },
+  description: {
+    color: COLORS.secondary,
+    fontSize: 16,
+    lineHeight: 24,
+    marginBottom: 20,
+  },
+  body: { color: '#2c2c2e', fontSize: 17, lineHeight: 27 },
+  noteBody: { color: '#2c2c2e', fontSize: 18, lineHeight: 28 },
+  personalImages: { marginTop: 24 },
+  engagement: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 18,
+    marginBottom: 24,
+  },
+  metric: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metricNumber: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  processing: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 24,
+  },
+  processingText: { color: COLORS.muted, fontSize: 13 },
+  emptyState: {
+    minHeight: 245,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 25,
+  },
+  emptyTitle: {
+    color: COLORS.secondary,
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 15,
+  },
+  emptyDetail: {
+    color: COLORS.muted,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+    marginTop: 7,
+  },
+  imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  imageSurface: {
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ecece9',
+  },
+  imageUnavailable: { alignItems: 'center', gap: 5 },
+  imageUnavailableText: { color: COLORS.muted, fontSize: 11 },
+  sectionBar: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 15,
+  },
+  sectionCount: { color: COLORS.muted, fontSize: 13 },
+  sectionHeading: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 18,
+    fontWeight: '600',
+    lineHeight: 24,
+  },
+  textAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingVertical: 2,
+  },
+  textActionLabel: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
+  videoThumb: { marginBottom: 18, alignItems: 'center' },
+  videoImage: { borderRadius: 14 },
+  videoPlaceholder: { backgroundColor: '#ecece9' },
+  videoEmptyTranscript: { color: COLORS.muted, fontSize: 14, marginTop: 3 },
+  transcriptArea: { marginTop: 5 },
+  retryAction: {
+    alignSelf: 'flex-start',
+    marginTop: 20,
+    paddingVertical: 11,
+    paddingHorizontal: 15,
+    borderRadius: 10,
+    backgroundColor: COLORS.text,
+  },
+  retryActionText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  comment: { paddingVertical: 18 },
+  commentSeparated: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.line,
+  },
+  commentTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 14,
+    marginBottom: 8,
+  },
+  commentAuthor: {
+    flex: 1,
+    color: COLORS.text,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  commentLikes: { color: COLORS.muted, fontSize: 12 },
+  commentText: { color: '#343432', fontSize: 15, lineHeight: 23 },
+  articleSeparated: {
+    marginTop: 34,
+    paddingTop: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.line,
+  },
+  articleImages: { marginTop: 26 },
+  articleOpen: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 23,
+  },
+  articleOpenText: { color: COLORS.secondary, fontSize: 14, fontWeight: '600' },
+  infoRow: {
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.line,
+  },
+  infoLabel: { color: COLORS.muted, fontSize: 12, marginBottom: 5 },
+  infoValue: { color: COLORS.text, fontSize: 15, lineHeight: 21 },
+  infoLink: { textDecorationLine: 'underline' },
+  tagsArea: { paddingTop: 17 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 7 },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: 999,
+    backgroundColor: '#ebebe8',
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  tagText: { color: COLORS.secondary, fontSize: 12, fontWeight: '600' },
+  tagEditor: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  tagInput: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#cececa',
+    backgroundColor: COLORS.paper,
+    paddingHorizontal: 11,
+    color: COLORS.text,
+    fontSize: 14,
+  },
+  tagSave: {
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: COLORS.text,
+  },
+  tagSaveText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  addTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    marginTop: 15,
+  },
+  addTagText: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
+  issue: { color: COLORS.error, fontSize: 12, lineHeight: 18, marginTop: 18 },
+  dock: {
+    minHeight: 70,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 20,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: COLORS.line,
+    backgroundColor: COLORS.background,
+  },
+  openButton: {
+    flex: 1,
+    minHeight: 45,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: 12,
+    backgroundColor: COLORS.text,
+  },
+  openText: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
+  copyButton: {
+    minHeight: 45,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 15,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#d1d1ce',
+    backgroundColor: COLORS.paper,
+  },
+  copyText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
+  pressed: { opacity: 0.68 },
+  feedback: {
+    position: 'absolute',
+    bottom: 84,
+    alignSelf: 'center',
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: COLORS.text,
+  },
+  feedbackText: { color: '#ffffff', fontSize: 12, fontWeight: '600' },
+  progress: {
+    position: 'absolute',
+    top: 95,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: COLORS.paper,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.line,
+  },
+  progressText: { color: COLORS.text, fontSize: 12 },
+  viewer: { flex: 1, backgroundColor: '#171719' },
+  viewerHeader: {
+    height: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 8,
+  },
+  viewerIcon: {
+    width: 50,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewerCount: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
+  viewerStage: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  viewerImage: { width: '100%', height: '100%', backgroundColor: '#171719' },
+  viewerPrevious: { position: 'absolute', left: 5, zIndex: 2, padding: 12 },
+  viewerNext: { position: 'absolute', right: 5, zIndex: 2, padding: 12 },
+  viewerActions: {
+    minHeight: 70,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 25,
+    paddingHorizontal: 16,
+  },
+  viewerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    minHeight: 44,
+  },
+  viewerButtonText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  viewerFeedback: {
+    position: 'absolute',
+    bottom: 84,
+    alignSelf: 'center',
+    borderRadius: 999,
+    backgroundColor: '#353538',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  viewerProgress: {
+    position: 'absolute',
+    top: 75,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 999,
+    backgroundColor: '#353538',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+  },
+  viewerFeedbackText: { color: '#ffffff', fontSize: 12, fontWeight: '600' },
+});
