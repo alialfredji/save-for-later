@@ -10,6 +10,7 @@ import type { Config } from './config.js';
 import type { Database } from './db.js';
 import { ApiError, sendError } from './errors.js';
 import { savedItems, idSchema, searchSchema } from './saved-items/service.js';
+import { createFromLink } from './saved-items/from-link.js';
 import { DownloadError, storeImage } from './media/download.js';
 
 const imagePath = /^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.(jpg|png|webp|gif|avif)$/;
@@ -122,14 +123,12 @@ function registerTools(server: McpServer, db: Database, config: Config, log: Fas
         processStatus: 'complete', payload: { schemaVersion: 1, media } }, randomUUID());
       return { id: saved.item.id, processStatus: saved.item.processStatus, tags: saved.item.tags };
     });
-  tool('create_note_from_link', 'Save an HTTPS link immediately. Generic link extraction is not yet available.',
+  tool('create_note_from_link', 'Save an HTTPS link as a social item when supported, or a generic link. Extraction runs in the background.',
     { url: z.url().max(4096), annotation: z.string().max(100_000).optional(), tags: tagsSchema }, false,
     async ({ url, annotation, tags }) => {
-      const parsed = new URL(url);
-      if (parsed.protocol !== 'https:' || parsed.username || parsed.password) throw new ApiError(400, 'VALIDATION_ERROR', 'A credential-free HTTPS URL is required');
-      const saved = await items.create({ itemType: 'link', sourceUrl: parsed.toString(), canonicalUrl: parsed.toString(),
-        annotation: annotation ?? '', tags: normalizeTags(tags), processStatus: 'complete', payload: { schemaVersion: 1 } }, randomUUID());
-      return { id: saved.item.id, processStatus: saved.item.processStatus, extractionAvailable: false };
+      const saved = await createFromLink(db, { url, annotation, tags: normalizeTags(tags), idempotencyKey: randomUUID() });
+      return { id: saved.item.id, itemType: saved.item.itemType, platform: saved.item.platform,
+        processStatus: saved.item.processStatus, extractionAvailable: true };
     });
   tool('update_note', 'Replace the annotation and/or tags on one saved item.',
     { id: idSchema, annotation: z.string().max(100_000).optional(), tags: tagsSchema }, false,

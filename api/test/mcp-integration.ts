@@ -47,8 +47,9 @@ try {
   assert.equal(hidden.items.length, 0);
   const visible = await call('search_notes', { id, archived: true });
   assert.equal(visible.items.length, 1);
-  const link = await call('create_note_from_link', { url: 'https://example.com/', tags: ['Links'] });
-  assert.equal(link.extractionAvailable, false);
+  const link = await call('create_note_from_link', { url: 'https://1.1.1.1/', tags: ['Links'] });
+  assert.equal(link.extractionAvailable, true);
+  assert.equal(link.itemType, 'link');
   const raw = await call('get_raw_extractions', { id });
   assert.deepEqual(raw.extractions, []);
   const bad = await client.callTool({ name: 'get_note', arguments: { id: '9999999999999' } });

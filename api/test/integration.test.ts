@@ -8,6 +8,8 @@ import { buildApp } from '../src/app.js';
 import { createDatabase, type Database } from '../src/db.js';
 import type { FastifyInstance } from 'fastify';
 import { processOneWebLink } from '../src/web/worker.js';
+import { createFromLink } from '../src/saved-items/from-link.js';
+import { processOneSocialItem } from '../src/social/worker.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const integration = url ? test : test.skip;
@@ -44,6 +46,45 @@ test('health is public and reveals no configuration', async () => {
 integration('requires authentication and uses stable errors', async () => {
   const response = await app.inject({ method: 'GET', url: '/v1/saved-items' });
   assert.equal(response.statusCode, 401); assert.deepEqual(response.json(), { error: { code: 'UNAUTHORIZED', message: 'A valid bearer token is required' } });
+});
+
+integration('classifies social and generic links for background capture', async () => {
+  const validate = async (url: string) => ({ url: new URL(url), addresses: [] });
+  const social = await createFromLink(db, { url: 'https://www.instagram.com/p/CxExample/',
+    annotation: 'Save this', tags: ['social'], idempotencyKey: 'from-link-social-1' }, validate);
+  const replay = await createFromLink(db, { url: 'https://www.instagram.com/p/CxExample/',
+    annotation: 'Save this', tags: ['social'], idempotencyKey: 'from-link-social-1' }, validate);
+  const generic = await createFromLink(db, { url: 'https://example.com/article',
+    idempotencyKey: 'from-link-generic-1' }, validate);
+  const routed = await app.inject({ method: 'POST', url: '/v1/saved-items/from-link',
+    headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'from-link-route-1' },
+    payload: { url: 'https://1.1.1.1/article' } });
+  try {
+    assert.equal(social.item.itemType, 'social');
+    assert.equal(social.item.platform, 'instagram');
+    assert.equal(social.item.processStatus, 'pending');
+    assert.deepEqual(social.item.payload.processing?.methods, ['social-capture']);
+    assert.equal(replay.created, false);
+    assert.equal(replay.item.id, social.item.id);
+    assert.equal(generic.item.itemType, 'link');
+    assert.equal(generic.item.processStatus, 'pending');
+    assert.equal(routed.statusCode, 201);
+    assert.equal(routed.json().item.processStatus, 'pending');
+    const html = '<script type="application/json">' + JSON.stringify({ data: { post: {
+      code: 'CxExample', caption: { text: 'Captured by the social worker' },
+      user: { username: 'creator', full_name: 'Creator' },
+    } } }) + '</script>';
+    assert.equal(await processOneSocialItem(db, { fetchImpl: async () => new Response(html,
+      { headers: { 'content-type': 'text/html' } }) }), true);
+    const processed = await db.query('SELECT process_status, payload FROM saved_items WHERE id = $1', [social.item.id]);
+    const row = processed.rows[0]!;
+    assert.ok(['complete', 'partial'].includes(row.process_status));
+    assert.equal(row.payload.content.title, 'Captured by the social worker');
+    assert.deepEqual(row.payload.processing.methods, ['social-capture']);
+  } finally {
+    await db.query('DELETE FROM saved_items WHERE id = ANY($1::bigint[])',
+      [[social.item.id, generic.item.id, ...(routed.statusCode === 201 ? [routed.json().item.id] : [])]]);
+  }
 });
 
 integration('publishes remote MCP OAuth metadata and challenges missing tokens', async () => {
