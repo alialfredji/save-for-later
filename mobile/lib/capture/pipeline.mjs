@@ -42,7 +42,11 @@ const adapters = [
     version: 'substack-v1',
     canHandle: canHandleSubstackUrl,
     identify: identifySubstackUrl,
-    enrich: enrichSubstackUrl,
+    enrich: (url, options) =>
+      enrichSubstackUrl(url, {
+        ...options,
+        fetchImpl: options?.substackFetchImpl || options?.fetchImpl,
+      }),
   },
   {
     platform: 'instagram',

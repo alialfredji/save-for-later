@@ -71,6 +71,7 @@ import { buildShareCapture } from './lib/share-capture';
 import {
   authenticatedFileSource,
   checkApiConnection,
+  fetchSubstackViaLocalQa,
   getApiConfig,
   saveApiConfig,
   transcribeAudio,
@@ -1677,7 +1678,13 @@ export default function App() {
     }
 
     enrichingShareRef.current.add(item._localId);
-    runCaptureEnrichment(item, updateSavedItem)
+    runCaptureEnrichment(
+      item,
+      updateSavedItem,
+      Platform.OS === 'web' && process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN
+        ? { substackFetchImpl: fetchSubstackViaLocalQa }
+        : {},
+    )
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);
       })

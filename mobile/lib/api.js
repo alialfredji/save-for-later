@@ -25,7 +25,11 @@ function normalizeApiUrl(value) {
 export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
   if (Platform.OS === 'web') {
-    cachedConfig = { apiUrl: process.env.EXPO_PUBLIC_API_URL || '', token: '' };
+    cachedConfig = {
+      apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
+      // Only a non-secret placeholder for the loopback QA proxy belongs here.
+      token: process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN || '',
+    };
     return cachedConfig;
   }
   const [storedUrl, token] = await Promise.all([
@@ -60,6 +64,32 @@ const client = createApiClient({
 
 export async function getSavedItems() {
   return (await client.request('/v1/saved-items')).items;
+}
+
+export async function fetchSubstackViaLocalQa(url, options = {}) {
+  const { apiUrl, token } = await getApiConfig();
+  const response = await globalThis.fetch(
+    `${apiUrl}/v1/qa/substack?url=${encodeURIComponent(url)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: options.headers?.Accept || 'application/json',
+      },
+    },
+  );
+  const status =
+    Number(response.headers.get('X-Substack-Status')) || response.status;
+  const headers = new Headers(response.headers);
+  const location = response.headers.get('X-Substack-Location');
+  if (location) headers.set('Location', location);
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    url,
+    headers,
+    body: response.body,
+    text: () => response.text(),
+  };
 }
 
 export async function createSavedItem(item, idempotencyKey) {

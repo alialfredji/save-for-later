@@ -41,7 +41,21 @@ function localIdFor(item) {
 }
 
 function syncedItem(item, localId = localIdFor(item)) {
-  return { ...item, _localId: localId, _syncStatus: 'synced' };
+  return {
+    ...item,
+    ...(item.processStatus === 'pending' && item.platform && item.sourceUrl
+      ? {
+          _capture: {
+            sourceUrl: item.sourceUrl,
+            identity: { platform: item.platform },
+            state: 'pending',
+            attempts: item.payload?.processing?.attempts || 0,
+          },
+        }
+      : {}),
+    _localId: localId,
+    _syncStatus: 'synced',
+  };
 }
 
 function notify() {
