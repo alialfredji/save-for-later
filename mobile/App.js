@@ -181,14 +181,19 @@ function notePresentation(item) {
   const sourceText = sourceContent.text?.trim() || '';
   const firstLineBreak = (isCapture ? sourceText : fallbackText).indexOf('\n');
   const title = isCapture
-    ? sourceText.split('\n')[0]?.trim() || item.platform || 'Saved link'
+    ? sourceContent.title?.trim() ||
+      sourceText.split('\n')[0]?.trim() ||
+      item.platform ||
+      'Saved link'
     : (firstLineBreak === -1
         ? fallbackText
         : fallbackText.slice(0, firstLineBreak).trim()) || 'Untitled';
   const body = isCapture
-    ? firstLineBreak === -1
-      ? item.canonicalUrl || item.sourceUrl || ''
-      : sourceText.slice(firstLineBreak + 1).trim()
+    ? sourceContent.title
+      ? sourceText
+      : firstLineBreak === -1
+        ? item.canonicalUrl || item.sourceUrl || ''
+        : sourceText.slice(firstLineBreak + 1).trim()
     : firstLineBreak === -1
       ? ''
       : fallbackText.slice(firstLineBreak + 1).trim();
@@ -884,7 +889,11 @@ function DetailScreen({
             {body}
           </Text>
         ) : null}
-        {item.processStatus === 'failed' && (
+        {(item.processStatus === 'failed' ||
+          (item.processStatus === 'partial' &&
+            item.payload?.processing?.issues?.some(
+              (issue) => issue.retryable,
+            ))) && (
           <Pressable
             accessibilityRole="button"
             onPress={onRetry}

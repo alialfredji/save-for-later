@@ -138,7 +138,10 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
   const content = result.content || {};
   const body = text(content.text || content.body);
   const title = text(content.title);
-  const contentText = [title, body && body !== title ? body : null]
+  const contentText = [
+    content.kind ? null : title,
+    body && body !== title ? body : null,
+  ]
     .filter(Boolean)
     .join('\n\n');
   const media = (result.media || []).slice(0, MAX_MEDIA).map(mediaEntry);
@@ -159,22 +162,27 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
   const issues = [...(previous.processing?.issues || [])];
   for (const warning of result.warnings || []) {
     issues.push({
-      stage: 'extraction',
-      code: 'PUBLIC_DATA_LIMITED',
-      message: String(warning),
-      retryable: true,
+      stage: warning.stage || 'extraction',
+      code: warning.code || 'PUBLIC_DATA_LIMITED',
+      message: String(warning.message || warning),
+      retryable: warning.retryable ?? true,
     });
   }
 
   return compact({
     schemaVersion: 1,
-    content: contentText
-      ? compact({
-          text: contentText,
-          createdAt: isoDate(content.createdAt || content.publishedAt),
-          language: text(content.language),
-        })
-      : undefined,
+    content:
+      contentText || content.kind || title
+        ? compact({
+            kind: text(content.kind),
+            text: contentText,
+            title: content.kind ? title : undefined,
+            description: text(content.description),
+            siteName: text(content.siteName),
+            createdAt: isoDate(content.createdAt || content.publishedAt),
+            language: text(content.language),
+          })
+        : undefined,
     author:
       content.author || content.authorHandle
         ? compact({

@@ -28,9 +28,22 @@ import {
   enrichTwitterUrl,
   identifyTwitterUrl,
 } from './twitter/index.mjs';
+import {
+  canHandleSubstackUrl,
+  enrichSubstackUrl,
+  identifySubstackUrl,
+} from './substack/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
 
 const adapters = [
+  {
+    platform: 'substack',
+    source: 'Substack',
+    version: 'substack-v1',
+    canHandle: canHandleSubstackUrl,
+    identify: identifySubstackUrl,
+    enrich: enrichSubstackUrl,
+  },
   {
     platform: 'instagram',
     source: 'Instagram',
