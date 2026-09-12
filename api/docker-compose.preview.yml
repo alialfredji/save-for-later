@@ -22,7 +22,9 @@ services:
       retries: 10
 
   api:
-    build: .
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
     environment:
       HOST: 0.0.0.0
       PORT: 3000

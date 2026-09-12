@@ -19,7 +19,9 @@ services:
       options: { max-size: "10m", max-file: "3" }
 
   api:
-    build: .
+    build:
+      context: ..
+      dockerfile: api/Dockerfile
     environment:
       HOST: 0.0.0.0
       PORT: 3000

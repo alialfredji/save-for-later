@@ -1,0 +1,17 @@
+**
+!api/
+!api/package.json
+!api/package-lock.json
+!api/tsconfig.json
+!api/eslint.config.js
+!api/src/
+!api/src/**
+!api/scripts/
+!api/scripts/**
+!api/migrations/
+!api/migrations/**
+!mobile/
+!mobile/lib/
+!mobile/lib/**
+**/node_modules
+**/.env
