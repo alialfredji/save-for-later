@@ -132,6 +132,9 @@ Historical data import is documented in
 service stays read-only for 30 days after verified cutover and is retired only
 after a successful restore test and explicit owner approval.
 
+Local MCP development and client setup are documented in
+[MCP development runbook](docs/mcp-local-runbook.md).
+
 ## Troubleshooting
 
 - **Phone cannot connect:** use the Mac's LAN IP rather than `127.0.0.1`, keep
