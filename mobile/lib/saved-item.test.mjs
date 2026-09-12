@@ -7,7 +7,9 @@ import {
   canonicalPayloadFromExtraction,
   normalizeSavedItem,
   validateSavedItem,
+  writableSavedItem,
 } from './saved-item.mjs';
+import { rawExtractionFromResult } from './capture/raw-extraction.mjs';
 
 test('normalizes a social capture at the adapter boundary', () => {
   const item = normalizeSavedItem({
@@ -56,6 +58,20 @@ test('maps provider output to bounded canonical payload', () => {
   assert.equal(payload.links[0].url, 'https://example.com/story');
 });
 
+test('successful retry clears previous extraction failures', () => {
+  const payload = canonicalPayloadFromExtraction(
+    { content: { body: 'Recovered post' } },
+    {
+      processing: {
+        attempts: 1,
+        issues: [{ code: 'capture_enrichment_failed' }],
+      },
+    },
+  );
+  assert.equal(payload.processing.attempts, 2);
+  assert.deepEqual(payload.processing.issues, []);
+});
+
 test('client validation enforces canonical collection limits', () => {
   const item = normalizeSavedItem({
     annotation: 'x',
@@ -67,4 +83,43 @@ test('client validation enforces canonical collection limits', () => {
     },
   });
   assert.deepEqual(validateSavedItem(item), ['too many comments']);
+});
+
+test('publishes a sanitized raw snapshot beside the canonical payload', () => {
+  const sourceUrl = 'https://x.com/a/status/12';
+  const result = {
+    identity: { platform: 'twitter' },
+    content: { body: 'Public text' },
+    rawSources: {
+      publicSyndication: {
+        text: 'Public text',
+        access_token: 'secret-value',
+        mediaUrl: 'https://cdn.example.com/image?token=secret-value',
+      },
+    },
+    extractor: { version: 'twitter-v1' },
+  };
+  const item = writableSavedItem({
+    itemType: 'social',
+    platform: 'twitter',
+    sourceUrl,
+    processStatus: 'complete',
+    annotation: '',
+    tags: [],
+    payload: canonicalPayloadFromExtraction(result),
+    _rawExtraction: rawExtractionFromResult(result, sourceUrl),
+  });
+  assert.equal(item.payload.content.text, 'Public text');
+  assert.equal(
+    item.rawExtraction.data.sources.publicSyndication.text,
+    'Public text',
+  );
+  assert.equal(
+    JSON.stringify(item.rawExtraction).includes('secret-value'),
+    false,
+  );
+  assert.equal(
+    JSON.stringify(item.payload).includes('publicSyndication'),
+    false,
+  );
 });

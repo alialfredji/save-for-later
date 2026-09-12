@@ -29,6 +29,8 @@ import {
   identifyTwitterUrl,
 } from './twitter/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
+import { enqueueVideoTranscription } from '../video-transcription-state.mjs';
+import { rawExtractionFromResult } from './raw-extraction.mjs';
 
 const adapters = [
   {
@@ -293,7 +295,14 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
           result.identity?.objectId ||
           runningItem.platformItemId,
         processStatus: partial ? 'partial' : 'complete',
-        payload: canonicalPayloadFromExtraction(result, runningItem.payload),
+        payload: enqueueVideoTranscription(
+          canonicalPayloadFromExtraction(result, runningItem.payload),
+          result.identity?.platform || runningItem.platform,
+        ),
+        _rawExtraction: rawExtractionFromResult(
+          result,
+          runningItem.sourceUrl || runningItem._capture.sourceUrl,
+        ),
         _capture: {
           ...runningItem._capture,
           state: partial ? 'partial' : 'complete',
@@ -302,6 +311,16 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
     } catch (error) {
       await updateItem(runningItem, {
         processStatus: 'failed',
+        _rawExtraction: error.rawSources
+          ? rawExtractionFromResult(
+              {
+                identity: runningItem._capture.identity,
+                rawSources: error.rawSources,
+                extractor: error.extractor,
+              },
+              runningItem.sourceUrl || runningItem._capture.sourceUrl,
+            )
+          : undefined,
         payload: {
           ...runningItem.payload,
           processing: {
@@ -413,4 +432,13 @@ export function retryCapturePayload(payload) {
       },
     },
   };
+}
+
+export async function refreshCaptureMedia(item) {
+  const adapter = adapters.find(
+    (candidate) => candidate.platform === item.platform,
+  );
+  if (!adapter) return [];
+  const result = await adapter.enrich(item.sourceUrl);
+  return canonicalPayloadFromExtraction(result, item.payload).media || [];
 }

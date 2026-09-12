@@ -74,7 +74,10 @@ test('extracts video metadata and timestamped captions', async () => {
       },
     },
     microformat: {
-      playerMicroformatRenderer: { publishDate: '2026-09-01' },
+      playerMicroformatRenderer: {
+        publishDate: '2026-09-01',
+        likeCount: '28001',
+      },
     },
     captions: {
       playerCaptionsTracklistRenderer: {
@@ -110,6 +113,7 @@ test('extracts video metadata and timestamped captions', async () => {
 
   assert.equal(result.content.title, 'Useful video');
   assert.equal(result.content.stats.views, 4567);
+  assert.equal(result.content.stats.likes, 28001);
   assert.equal(result.media.length, 1);
   assert.equal(result.transcript.state, 'complete');
   assert.equal(result.transcript.text, 'Hello & welcome. More context.');
@@ -117,6 +121,34 @@ test('extracts video metadata and timestamped captions', async () => {
     { startSeconds: 0, title: 'Start' },
     { startSeconds: 80, title: 'The useful part' },
   ]);
+});
+
+test('uses optional Shorts microformat counts without failing on missing counts', async () => {
+  const player = {
+    videoDetails: { videoId: 'video123', title: 'Short', author: 'Creator' },
+    microformat: {
+      playerMicroformatRenderer: { likeCount: '20840', viewCount: '508184' },
+    },
+  };
+  const fetch = async (input) =>
+    String(input).includes('/oembed')
+      ? Response.json({ title: 'Short' })
+      : new Response(
+          `<script>var ytInitialPlayerResponse = ${JSON.stringify(player)};</script>`,
+        );
+  const result = await enrichYouTubeUrl('https://youtube.com/shorts/video123', {
+    fetch,
+  });
+  assert.deepEqual(result.content.stats, { views: 508184, likes: 20840 });
+
+  delete player.microformat.playerMicroformatRenderer.likeCount;
+  delete player.microformat.playerMicroformatRenderer.viewCount;
+  const missing = await enrichYouTubeUrl(
+    'https://youtube.com/shorts/video123',
+    { fetch },
+  );
+  assert.equal(missing.content.stats.likes, undefined);
+  assert.equal(missing.content.stats.views, undefined);
 });
 
 test('extracts Community text, ordered images, stats, and a linked video', async () => {

@@ -12,6 +12,7 @@ import {
   runCaptureEnrichment,
   retryCapturePayload,
 } from './capture/pipeline.mjs';
+import { canonicalPayloadFromExtraction } from './saved-item.mjs';
 
 const url = 'https://www.linkedin.com/posts/example_activity-12345-abc';
 const image = 'https://media.licdn.com/dms/image/test';
@@ -22,15 +23,36 @@ const post = {
   '@id': url,
   headline: 'A post',
   articleBody: 'Body &amp; context',
-  author: { name: 'Example', url: 'https://www.linkedin.com/in/example' },
+  author: {
+    name: 'Example',
+    url: 'https://www.linkedin.com/in/example',
+    interactionStatistic: {
+      interactionType: 'http://schema.org/FollowAction',
+      userInteractionCount: 42,
+    },
+  },
   image: [{ url: image }, { url: `${image}2` }],
   interactionStatistic: [
     {
       interactionType: 'https://schema.org/LikeAction',
       userInteractionCount: 7,
     },
+    {
+      interactionType: 'http://schema.org/CommentAction',
+      userInteractionCount: 12,
+    },
   ],
-  comment: [{ text: 'Public reply', author: { name: 'Reader' } }],
+  comment: [
+    {
+      text: 'Public reply',
+      author: { name: 'Reader' },
+      datePublished: '2026-09-09T11:48:34.590Z',
+      interactionStatistic: {
+        interactionType: 'https://schema.org/LikeAction',
+        userInteractionCount: 0,
+      },
+    },
+  ],
 };
 const response = (body, resolved = url, status = 200, headers = {}) => ({
   ok: status >= 200 && status < 300,
@@ -78,10 +100,20 @@ test('extracts root content, ordered images, sampled comments and statistics', (
   const result = extractLinkedInPage(page(post), identifyLinkedInUrl(url));
   assert.equal(result.content.body, 'Body & context');
   assert.equal(result.content.author, 'Example');
-  assert.equal(result.content.stats.LikeAction, 7);
+  assert.equal(result.content.stats.likes, 7);
+  assert.equal(result.content.stats.comments, 12);
   assert.equal(result.media.length, 2);
   assert.equal(result.relations[0].content.author, 'Reader');
   assert.equal(result.content.raw.structured[0]['@type'], 'SocialMediaPosting');
+  const payload = canonicalPayloadFromExtraction(result);
+  assert.equal(payload.engagement.likes, 7);
+  assert.equal(payload.engagement.comments, 12);
+  assert.equal(payload.author.followers, 42);
+  assert.equal(payload.comments.items[0].author.name, 'Reader');
+  assert.equal(payload.comments.items[0].createdAt, '2026-09-09T11:48:34.590Z');
+  assert.equal(payload.comments.items[0].likes, 0);
+  assert.equal(payload.comments.reportedCount, 12);
+  assert.equal(payload.comments.truncated, true);
 });
 
 test('captures video and distinguishes unavailable captions from successful transcripts', () => {

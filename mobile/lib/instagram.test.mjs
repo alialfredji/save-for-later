@@ -101,6 +101,17 @@ test('extracts ordered mixed carousel, full caption, account, statistics and pub
   assert.equal(parsed.transcript.state, 'unavailable');
 });
 
+test('prefers the post caption over legacy caption edges', () => {
+  const parsed = parseInstagramPage(
+    fixture({
+      ...post,
+      edge_media_to_caption: { edges: [{ node: { text: 'Old preview' } }] },
+    }),
+    identifyInstagramUrl(url),
+  );
+  assert.equal(parsed.content.body, post.caption.text);
+});
+
 test('retains richer media node over later lightweight recommendation references', () => {
   const rich = { ...post, organic_tracking_token: 'NEVER_SAVE_ME' };
   const parsed = parseInstagramPage(

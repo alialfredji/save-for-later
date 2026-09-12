@@ -14,11 +14,12 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
     "test:migration-fixtures": "node --import tsx scripts/verify-migration-fixtures.ts",
+    "capture:docs-links": "node --import tsx scripts/capture-documented-links.mjs --write",
     "migrate": "node --env-file-if-exists=.env --import tsx scripts/migrate.ts",
     "migrate:supabase": "node --env-file-if-exists=.env --import tsx scripts/migrate-supabase.ts"
   },
   "dependencies": {
-    "@fastify/cors": "11.2.0",
+    "@fastify/cors": "^11.3.0",
     "@fastify/multipart": "^9.2.1",
     "@fastify/rate-limit": "^10.3.0",
     "cheerio": "1.1.2",

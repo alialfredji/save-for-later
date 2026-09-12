@@ -9,6 +9,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import {
   AudioModule,
@@ -30,6 +31,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
+  AppState,
   FlatList,
   Image,
   Keyboard,
@@ -68,14 +70,23 @@ import {
   runCaptureEnrichment,
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
+import { MAX_MEDIA } from './lib/saved-item.mjs';
+import { retryVideoTranscription } from './lib/video-transcription-state.mjs';
+import {
+  processVideoJobs,
+  recoverVideoJobs,
+  setVideoWorkerActive,
+} from './lib/video-transcription-worker';
 import {
   authenticatedFileSource,
   checkApiConnection,
+  fetchPublicCapture,
   getApiConfig,
-  fileUrl,
   saveApiConfig,
   transcribeAudio,
   retryProcessing,
+  uploadImage,
+  webStoredImageUrl,
 } from './lib/api';
 
 const EMPTY_SHARE_STATE = {
@@ -88,6 +99,59 @@ const EMPTY_SHARE_STATE = {
 };
 const useIncomingShareSafe =
   Platform.OS === 'web' ? () => EMPTY_SHARE_STATE : useIncomingShare;
+
+function showEditorError(title, message) {
+  if (Platform.OS === 'web') {
+    window.alert(`${title}\n${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+}
+
+function MediaImage({
+  storagePath,
+  sourceUrl,
+  uri,
+  accessibilityLabel,
+  style,
+}) {
+  const [webUri, setWebUri] = useState(null);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !storagePath || uri) return undefined;
+    let active = true;
+    let objectUrl;
+    webStoredImageUrl(storagePath)
+      .then((url) => {
+        if (active) {
+          objectUrl = url;
+          setWebUri(url);
+        } else {
+          URL.revokeObjectURL(url);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [storagePath, uri]);
+
+  const source = uri
+    ? { uri }
+    : Platform.OS === 'web' && storagePath
+      ? webUri
+        ? { uri: webUri }
+        : null
+      : authenticatedFileSource(storagePath, sourceUrl);
+  return source ? (
+    <Image
+      accessibilityLabel={accessibilityLabel}
+      resizeMode="contain"
+      source={source}
+      style={style}
+    />
+  ) : null;
+}
 
 function formatDuration(seconds) {
   const minutes = Math.floor(seconds / 60);
@@ -293,50 +357,6 @@ function NativePage({ children, onBack }) {
   );
 }
 
-function ArchivedImage({ storagePath, sourceUrl, accessibilityLabel, style }) {
-  const [webUri, setWebUri] = useState(null);
-  useEffect(() => {
-    if (Platform.OS !== 'web' || !storagePath) return undefined;
-    let active = true;
-    let objectUrl;
-    getApiConfig()
-      .then(async ({ token }) => {
-        const response = await fetch(fileUrl(storagePath), {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!response.ok) return;
-        const url = URL.createObjectURL(await response.blob());
-        if (active) {
-          objectUrl = url;
-          setWebUri(url);
-        } else URL.revokeObjectURL(url);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [storagePath]);
-  const imageSource =
-    Platform.OS === 'web'
-      ? webUri
-        ? { uri: webUri }
-        : !storagePath && sourceUrl
-          ? { uri: sourceUrl }
-          : null
-      : authenticatedFileSource(storagePath, sourceUrl);
-  return imageSource ? (
-    <Image
-      accessibilityLabel={accessibilityLabel}
-      resizeMode="contain"
-      source={imageSource}
-      style={style}
-    />
-  ) : (
-    <View style={style} />
-  );
-}
-
 function NotePreview({ item, onPress }) {
   const { body, source, title } = notePresentation(item);
   const preview =
@@ -373,7 +393,7 @@ function NotePreview({ item, onPress }) {
           )}
         </View>
         {preview && (
-          <ArchivedImage
+          <MediaImage
             accessibilityLabel={preview.altText || 'Link preview'}
             storagePath={preview.storagePath}
             style={styles.linkPreview}
@@ -505,10 +525,12 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
   const [apiUrl, setApiUrl] = useState(initialConfig.apiUrl || '');
   const [token, setToken] = useState(initialConfig.token || '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
 
   const save = async () => {
     if (saving) return;
     setSaving(true);
+    setError('');
     try {
       if (!(await checkApiConnection({ apiUrl, token: token.trim() }))) {
         throw new Error('The API URL or access token was rejected.');
@@ -516,7 +538,8 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
       const config = await saveApiConfig({ apiUrl, token });
       onSaved(config);
     } catch (saveError) {
-      Alert.alert('Could not connect', saveError.message);
+      if (Platform.OS === 'web') setError(saveError.message);
+      else Alert.alert('Could not connect', saveError.message);
     } finally {
       setSaving(false);
     }
@@ -567,38 +590,64 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
         />
         <Text style={styles.emptyBody}>
           {Platform.OS === 'web'
-            ? 'The token is kept in this browser tab for testing.'
+            ? 'For this web session, the token is kept only in memory and is cleared when the page reloads.'
             : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
+        {error ? <Text style={styles.emptyBody}>{error}</Text> : null}
       </View>
     </SafeAreaView>
   );
 }
 
-function CapturedContext({ item }) {
+function CapturedContext({ item, onRetryTranscript }) {
   const payload = item.payload || {};
-  if (item.itemType === 'note') {
-    return null;
-  }
 
   const media = payload.media || [];
   const transcripts = media
-    .map((entry) => entry.transcript)
-    .filter((entry) => entry?.text);
+    .map((entry, index) => ({ transcript: entry.transcript, index }))
+    .filter(({ transcript }) => transcript?.text);
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
+  const articles = payload.articles || [];
+  const engagement = Object.entries(payload.engagement || {})
+    .filter(([key, value]) => key !== 'capturedAt' && value != null)
+    .map(
+      ([key, value]) =>
+        `${key[0].toUpperCase()}${key.slice(1)}: ${value.toLocaleString()}`,
+    );
+  const followers = payload.author?.followers;
+  const videoTranscript = payload.transcript;
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
     comments.length === 0 &&
-    links.length === 0
+    links.length === 0 &&
+    articles.length === 0 &&
+    engagement.length === 0 &&
+    followers == null &&
+    !videoTranscript
   ) {
     return null;
   }
 
   return (
     <View style={styles.contextArea}>
+      {(engagement.length > 0 || followers != null) && (
+        <View style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Engagement</Text>
+          {engagement.map((stat) => (
+            <Text key={stat} style={styles.contextText}>
+              {stat}
+            </Text>
+          ))}
+          {followers != null && (
+            <Text style={styles.contextText}>
+              Author followers: {followers.toLocaleString()}
+            </Text>
+          )}
+        </View>
+      )}
       {media.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Media</Text>
@@ -612,7 +661,7 @@ function CapturedContext({ item }) {
                 : entry.type === 'audio'
                   ? null
                   : entry.storagePath || entry.sourceUrl) && (
-                <ArchivedImage
+                <MediaImage
                   accessibilityLabel={entry.altText || `Media ${index + 1}`}
                   storagePath={
                     entry.type === 'video' || entry.type === 'gif'
@@ -632,29 +681,158 @@ function CapturedContext({ item }) {
         </View>
       )}
 
-      {transcripts.map((transcript, index) => (
+      {transcripts.map(({ transcript, index }) => (
         <View key={`transcript-${index}`} style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Transcript</Text>
+          <Text style={styles.contextLabel}>
+            {media[index].type === 'video'
+              ? `Video ${index + 1} transcript`
+              : 'Transcript'}
+          </Text>
           <Text selectable style={styles.contextText}>
             {transcript.text}
           </Text>
         </View>
       ))}
 
+      {videoTranscript &&
+        !['not_applicable', 'complete'].includes(videoTranscript.state) && (
+          <View style={styles.contextSection}>
+            <Text style={styles.contextLabel}>Video transcript</Text>
+            {videoTranscript.state === 'pending' && (
+              <Text style={styles.contextText}>
+                Waiting to transcribe video
+              </Text>
+            )}
+            {videoTranscript.state === 'running' && (
+              <Text style={styles.contextText}>
+                Transcribing video{' '}
+                {Math.max(
+                  1,
+                  (videoTranscript.items?.findIndex(
+                    (part) => part.state === 'running',
+                  ) ?? 0) + 1,
+                )}{' '}
+                of {videoTranscript.items?.length || 1}
+              </Text>
+            )}
+            {videoTranscript.state === 'unavailable' && (
+              <Text style={styles.contextText}>
+                This platform did not provide downloadable video
+              </Text>
+            )}
+            {['failed', 'partial'].includes(videoTranscript.state) && (
+              <Text style={styles.contextText}>
+                {videoTranscript.state === 'partial'
+                  ? 'Some videos could not be transcribed.'
+                  : videoTranscript.items?.find((part) => part.error)?.error
+                      ?.message || 'Video transcription failed.'}
+              </Text>
+            )}
+            {['failed', 'partial', 'unavailable'].includes(
+              videoTranscript.state,
+            ) && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onRetryTranscript}
+                style={styles.retryButton}
+              >
+                <Text style={styles.retryButtonText}>
+                  {videoTranscript.state === 'partial'
+                    ? `Retry ${videoTranscript.items.filter((part) => part.state === 'failed').length} failed video`
+                    : 'Try again'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+
       {comments.length > 0 && (
         <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Comments</Text>
+          <Text style={styles.contextLabel}>
+            Comments ({comments.length} captured
+            {payload.comments?.reportedCount != null
+              ? ` of ${payload.comments.reportedCount} reported`
+              : ''}
+            )
+          </Text>
           {comments.map((comment, index) => (
-            <Text
-              key={`${comment.id || 'comment'}-${index}`}
-              selectable
-              style={styles.relationText}
-            >
-              {comment.text || ''}
-            </Text>
+            <View key={`${comment.id || 'comment'}-${index}`}>
+              {(comment.author?.name || comment.likes != null) && (
+                <Text style={styles.contextLabel}>
+                  {[
+                    comment.author?.name,
+                    comment.likes != null ? `${comment.likes} likes` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
+              <Text selectable style={styles.relationText}>
+                {comment.text || ''}
+              </Text>
+              {(comment.media || [])
+                .filter((entry) => entry.type === 'image')
+                .map((entry, mediaIndex) => (
+                  <Image
+                    key={`${entry.id}-${mediaIndex}`}
+                    accessibilityLabel={
+                      entry.altText || `Comment image ${mediaIndex + 1}`
+                    }
+                    resizeMode="contain"
+                    source={authenticatedFileSource(
+                      entry.storagePath,
+                      entry.sourceUrl,
+                    )}
+                    style={styles.contextImage}
+                  />
+                ))}
+            </View>
           ))}
         </View>
       )}
+      {articles.map((article) => (
+        <View key={article.url} style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Article</Text>
+          {article.title && (
+            <Text selectable style={styles.relationText}>
+              {article.title}
+            </Text>
+          )}
+          {article.text && (
+            <Text selectable style={styles.contextText}>
+              {article.text}
+            </Text>
+          )}
+          {(article.media || [])
+            .filter((entry) => entry.type === 'image')
+            .map((entry, index) => (
+              <Image
+                key={`${entry.id}-${index}`}
+                accessibilityLabel={
+                  entry.altText || `Article image ${index + 1}`
+                }
+                resizeMode="contain"
+                source={authenticatedFileSource(
+                  entry.storagePath,
+                  entry.sourceUrl,
+                )}
+                style={styles.contextImage}
+              />
+            ))}
+          <Pressable
+            onPress={() =>
+              Linking.openURL(article.url).catch(() =>
+                Alert.alert(
+                  'Could not open article',
+                  'This article could not be opened.',
+                ),
+              )
+            }
+          >
+            <Text style={styles.relationText}>Open article</Text>
+          </Pressable>
+        </View>
+      ))}
       {links.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Links</Text>
@@ -680,6 +858,7 @@ function DetailScreen({
   onEdit,
   onEditComment,
   onRetry,
+  onRetryTranscript,
   onUpdate,
 }) {
   const [addingTag, setAddingTag] = useState(false);
@@ -992,7 +1171,7 @@ function DetailScreen({
               <Text style={styles.retryButtonText}>Retry captured context</Text>
             </Pressable>
           )}
-        <CapturedContext item={item} />
+        <CapturedContext item={item} onRetryTranscript={onRetryTranscript} />
         {isCapture && (
           <View style={styles.commentSection}>
             <View style={styles.commentHeader}>
@@ -1041,6 +1220,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
+  const initialImages = item?.payload?.media || [];
+  const [images, setImages] = useState(initialImages);
   const [selection, setSelection] = useState({
     start: initialText.length,
     end: initialText.length,
@@ -1397,7 +1578,11 @@ const EditorScreen = forwardRef(function EditorScreen(
   };
 
   function closeWithDirtyCheck() {
-    if (textRef.current === initialText) {
+    if (
+      textRef.current === initialText &&
+      images.length === initialImages.length &&
+      images.every((entry, index) => entry.id === initialImages[index].id)
+    ) {
       onClose();
       return;
     }
@@ -1410,23 +1595,65 @@ const EditorScreen = forwardRef(function EditorScreen(
 
   useImperativeHandle(ref, () => ({ requestClose: closeEditor }));
 
+  const pickImages = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsMultipleSelection: true,
+        selectionLimit: Math.max(1, MAX_MEDIA - images.length),
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      setImages((current) => [
+        ...current,
+        ...result.assets.slice(0, MAX_MEDIA - current.length).map((asset) => ({
+          id: `image-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          type: 'image',
+          asset,
+        })),
+      ]);
+    } catch (error) {
+      showEditorError('Could not open photos', error.message);
+    }
+  };
+
   const save = async () => {
-    if ((!text.trim() && !initialText) || saving) {
+    if ((!text.trim() && !images.length) || saving) {
       return;
     }
 
     setSaving(true);
     try {
-      const manualCapture = item || isComment ? null : buildManualCapture(text);
+      const media = [];
+      for (const [index, image] of images.entries()) {
+        if (image.asset) {
+          const uploaded = await uploadImage(image.asset);
+          media.push({
+            id: image.id,
+            type: 'image',
+            storagePath: uploaded.storagePath,
+            position: index,
+          });
+        } else {
+          media.push({ ...image, position: index });
+        }
+      }
+      const manualCapture =
+        item || isComment || media.length ? null : buildManualCapture(text);
       const savedItem = item
-        ? await updateSavedItem(item, { annotation: text })
+        ? await updateSavedItem(item, {
+            annotation: text,
+            ...(!isComment ? { payload: { ...item.payload, media } } : {}),
+          })
         : manualCapture
           ? await createSavedPayload(manualCapture)
-          : await createSavedItem(text);
+          : media.length
+            ? await createSavedPayload({ schemaVersion: 1, media }, text)
+            : await createSavedItem(text);
       onSaved(savedItem);
     } catch (saveError) {
       setSaving(false);
-      Alert.alert('Could not save', saveError.message);
+      showEditorError('Could not save', saveError.message);
     }
   };
 
@@ -1440,7 +1667,9 @@ const EditorScreen = forwardRef(function EditorScreen(
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
-              text === initialText ? 'Cancel' : 'Cancel with unsaved changes'
+              text === initialText && images.length === initialImages.length
+                ? 'Cancel'
+                : 'Cancel with unsaved changes'
             }
             hitSlop={10}
             disabled={
@@ -1459,7 +1688,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           <Pressable
             accessibilityRole="button"
             disabled={
-              (!text.trim() && !initialText) ||
+              (!text.trim() && !images.length) ||
               saving ||
               recordingStatus !== 'idle'
             }
@@ -1473,7 +1702,7 @@ const EditorScreen = forwardRef(function EditorScreen(
             <Text
               style={[
                 styles.saveText,
-                ((!text.trim() && !initialText) ||
+                ((!text.trim() && !images.length) ||
                   saving ||
                   recordingStatus !== 'idle') &&
                   styles.disabledText,
@@ -1506,6 +1735,36 @@ const EditorScreen = forwardRef(function EditorScreen(
           }
           style={[styles.input, styles.inputDockPadding]}
         />
+        {!isComment && images.length > 0 && (
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            style={styles.imagePreviewRow}
+          >
+            {images.map((image) => (
+              <View key={image.id} style={styles.imagePreviewItem}>
+                <MediaImage
+                  storagePath={image.storagePath}
+                  sourceUrl={image.sourceUrl}
+                  uri={image.asset?.uri}
+                  style={styles.imagePreview}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Remove image"
+                  onPress={() =>
+                    setImages((current) =>
+                      current.filter((entry) => entry.id !== image.id),
+                    )
+                  }
+                  style={styles.removeImageButton}
+                >
+                  <Ionicons name="close" size={16} color="#ffffff" />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        )}
       </KeyboardAvoidingView>
       <KeyboardStickyView offset={{ closed: 0, opened: 0 }}>
         <View
@@ -1571,6 +1830,9 @@ const EditorScreen = forwardRef(function EditorScreen(
               <EditorToolbar
                 recordingDisabled={false}
                 onInsertTab={insertTab}
+                onPickImage={
+                  isComment || images.length >= MAX_MEDIA ? null : pickImages
+                }
                 onRecord={chooseRecordingMode}
               />
             </View>
@@ -1581,7 +1843,12 @@ const EditorScreen = forwardRef(function EditorScreen(
   );
 });
 
-function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
+function EditorToolbar({
+  recordingDisabled,
+  onInsertTab,
+  onPickImage,
+  onRecord,
+}) {
   return (
     <>
       <View style={styles.toolbarGroup}>
@@ -1596,6 +1863,19 @@ function EditorToolbar({ recordingDisabled, onInsertTab, onRecord }) {
         >
           <Text style={styles.tabButtonText}>Tab</Text>
         </Pressable>
+        {onPickImage && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add image from library"
+            onPress={onPickImage}
+            style={({ pressed }) => [
+              styles.iconButton,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <Ionicons color="#333330" name="image-outline" size={21} />
+          </Pressable>
+        )}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Start voice transcription"
@@ -1679,7 +1959,9 @@ export default function App() {
     });
 
     initializeLocalFirstSync()
-      .then((savedItems) => {
+      .then(async (savedItems) => {
+        if (Platform.OS === 'ios')
+          await recoverVideoJobs(savedItems, updateSavedItem);
         if (active) {
           setItems(savedItems);
         }
@@ -1701,6 +1983,18 @@ export default function App() {
       stopLocalFirstSync();
     };
   }, [apiConfig, configLoaded]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return undefined;
+    setVideoWorkerActive(AppState.currentState === 'active');
+    const subscription = AppState.addEventListener('change', (state) => {
+      setVideoWorkerActive(state === 'active');
+    });
+    return () => {
+      subscription.remove();
+      setVideoWorkerActive(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (sharedPayloads.length === 0) {
@@ -1764,7 +2058,13 @@ export default function App() {
     }
 
     enrichingShareRef.current.add(item._localId);
-    runCaptureEnrichment(item, updateSavedItem)
+    runCaptureEnrichment(
+      item,
+      updateSavedItem,
+      Platform.OS === 'web'
+        ? { fetch: fetchPublicCapture, fetchImpl: fetchPublicCapture }
+        : {},
+    )
       .catch((enrichmentError) => {
         setError(`Could not add captured context: ${enrichmentError.message}`);
       })
@@ -1785,6 +2085,12 @@ export default function App() {
       return undefined;
     const timer = setInterval(() => refreshSavedItems().catch(() => {}), 5000);
     return () => clearInterval(timer);
+  }, [items]);
+
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      processVideoJobs(items, updateSavedItem).catch(() => {});
+    }
   }, [items]);
 
   const selectedItem = items.find((item) => item._localId === selectedItemId);
@@ -1827,16 +2133,33 @@ export default function App() {
         await refreshSavedItems();
         return;
       }
+      const identity = buildManualCapture(item.sourceUrl)?.identity;
       const updatedItem = await updateSavedItem(item, {
         processStatus: 'pending',
         payload: retryCapturePayload(item.payload),
-        _capture: item._capture
-          ? { ...item._capture, state: 'pending' }
+        _capture: identity
+          ? {
+              ...item._capture,
+              identity,
+              sourceUrl: item.sourceUrl,
+              state: 'pending',
+            }
           : item._capture,
       });
       replaceItem(updatedItem);
     } catch (retryError) {
       setError(`Could not retry: ${retryError.message}`);
+      Alert.alert('Could not retry', retryError.message);
+    }
+  };
+
+  const retryTranscript = async (item) => {
+    try {
+      const updatedItem = await updateSavedItem(item, {
+        payload: retryVideoTranscription(item.payload),
+      });
+      replaceItem(updatedItem);
+    } catch (retryError) {
       Alert.alert('Could not retry', retryError.message);
     }
   };
@@ -1875,6 +2198,7 @@ export default function App() {
                   setScreen('editor');
                 }}
                 onRetry={() => retryEnrichment(selectedItem)}
+                onRetryTranscript={() => retryTranscript(selectedItem)}
                 onUpdate={replaceItem}
               />
             )}
@@ -2410,6 +2734,30 @@ const styles = StyleSheet.create({
   },
   inputDockPadding: {
     paddingBottom: 88,
+  },
+  imagePreviewRow: {
+    flexGrow: 0,
+    paddingHorizontal: 18,
+    paddingBottom: 8,
+  },
+  imagePreviewItem: {
+    marginRight: 10,
+  },
+  imagePreview: {
+    width: 72,
+    height: 72,
+    borderRadius: 8,
+  },
+  removeImageButton: {
+    position: 'absolute',
+    top: 3,
+    right: 3,
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 11,
+    backgroundColor: '#333330',
   },
   keyboardDock: {
     backgroundColor: '#f0f0ee',

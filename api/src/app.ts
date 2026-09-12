@@ -10,6 +10,7 @@ import { healthRoutes } from './routes/health.js';
 import { savedItemRoutes } from './routes/saved-items.js';
 import { transcriptionRoutes } from './routes/transcriptions.js';
 import { fileRoutes } from './routes/files.js';
+import { publicFetchRoutes } from './routes/public-fetch.js';
 
 export type AppOptions = { config: Config; db: Database; logger?: boolean; fetcher?: typeof fetch };
 
@@ -20,7 +21,9 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     requestTimeout: 70_000,
   });
   installErrorHandler(app);
-  if (config.webOrigin) await app.register(cors, { origin: config.webOrigin });
+  await app.register(cors, {
+    origin: config.webOrigin || [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/, /^https:\/\/tunnel-\d+\.alfredji\.com$/],
+  });
   await app.register(rateLimit, { global: true, max: 120, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { files: 1, fileSize: 25 * 1024 * 1024, fields: 0 } });
   await app.register(healthRoutes);
@@ -28,7 +31,8 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
     v1.addHook('onRequest', createAuthHook(config.apiToken));
     await savedItemRoutes(v1, db);
     await transcriptionRoutes(v1, config.groqApiKey, fetcher);
-    await fileRoutes(v1, config.mediaRoot);
+    await publicFetchRoutes(v1, fetcher);
+    await fileRoutes(v1, config.mediaRoot, config.maxImageBytes);
   }, { prefix: '/v1' });
   return app;
 }
