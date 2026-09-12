@@ -26,11 +26,8 @@ export async function getApiConfig() {
   if (cachedConfig) return cachedConfig;
   if (Platform.OS === 'web') {
     cachedConfig = {
-      apiUrl:
-        localStorage.getItem(API_URL_KEY) ||
-        process.env.EXPO_PUBLIC_API_URL ||
-        '',
-      token: localStorage.getItem(API_TOKEN_KEY) || '',
+      apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
+      token: '',
     };
     return cachedConfig;
   }
@@ -49,10 +46,7 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
-  if (Platform.OS === 'web') {
-    localStorage.setItem(API_URL_KEY, normalizedUrl);
-    localStorage.setItem(API_TOKEN_KEY, cleanToken);
-  } else {
+  if (Platform.OS !== 'web') {
     await Promise.all([
       SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
       SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),

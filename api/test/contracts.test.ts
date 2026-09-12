@@ -22,6 +22,17 @@ test('enforces media, comment, and total transcript limits', () => {
   assert.equal(parsePayload({ schemaVersion: 1, media: [{ id: '1', type: 'video', position: 0, transcript: { status: 'complete', text: 'x'.repeat(200_000) } }] }).media?.[0]?.transcript?.text?.length, 200_000);
 });
 
+test('accepts local video transcription jobs and rejects extra error fields', () => {
+  const payload = {
+    schemaVersion: 1,
+    media: [{ id: 'video-1', type: 'video', position: 0 }],
+    transcript: { state: 'pending', engine: 'apple_speech_transcriber', text: '', items: [{ media_index: 0, state: 'pending', text: '', error: null }] },
+    jobs: { transcription: { state: 'pending', attempts: 0, updated_at: new Date().toISOString(), error: null } },
+  };
+  assert.equal(parsePayload(payload).jobs?.transcription.state, 'pending');
+  assert.throws(() => parsePayload({ ...payload, jobs: { transcription: { ...payload.jobs.transcription, error: { code: 'failed', message: 'Failed', url: 'https://private.example/video' } } } }));
+});
+
 test('uses a conflict for an explicit unsupported schema version', () => {
   assert.throws(() => parsePayload({ schemaVersion: 2 }), (error) => error instanceof ApiError && error.statusCode === 409);
 });
