@@ -90,6 +90,7 @@ import {
   uploadImage,
   webStoredImageUrl,
 } from './lib/api';
+import { adaptiveColor } from './lib/theme';
 
 const EMPTY_SHARE_STATE = {
   clearSharedPayloads: () => {},
@@ -471,7 +472,11 @@ function NotePreview({ item, onPress }) {
             style={styles.linkPreview}
           />
         ) : null}
-        <Ionicons color="#b0b0ac" name="chevron-forward" size={17} />
+        <Ionicons
+          color={adaptiveColor('#b0b0ac')}
+          name="chevron-forward"
+          size={17}
+        />
       </View>
       {enrichmentState && (
         <Text style={styles.enrichmentState}>
@@ -544,7 +549,11 @@ function HomeScreen({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons color="#333330" name="settings-outline" size={22} />
+            <Ionicons
+              color={adaptiveColor('#333330')}
+              name="settings-outline"
+              size={22}
+            />
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -556,14 +565,14 @@ function HomeScreen({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons color="#ffffff" name="add" size={24} />
+            <Ionicons color={adaptiveColor('#ffffff')} name="add" size={24} />
           </Pressable>
         </View>
       </View>
 
       {loading && items.length === 0 ? (
         <View style={styles.centerContent}>
-          <ActivityIndicator color="#171717" />
+          <ActivityIndicator color={adaptiveColor('#171717')} />
         </View>
       ) : (
         <FlatList
@@ -1072,7 +1081,11 @@ function DetailScreen({
             pressed && styles.buttonPressed,
           ]}
         >
-          <Ionicons color="#333330" name="chevron-back" size={24} />
+          <Ionicons
+            color={adaptiveColor('#333330')}
+            name="chevron-back"
+            size={24}
+          />
         </Pressable>
         <Text style={styles.detailTitle}>{isCapture ? 'Link' : 'Note'}</Text>
         <View style={styles.detailActions}>
@@ -1087,7 +1100,11 @@ function DetailScreen({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Ionicons color="#1d1d1f" name="pencil-outline" size={20} />
+              <Ionicons
+                color={adaptiveColor('#1d1d1f')}
+                name="pencil-outline"
+                size={20}
+              />
             </Pressable>
           )}
           <Pressable
@@ -1100,7 +1117,11 @@ function DetailScreen({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons color="#a63d36" name="trash-outline" size={21} />
+            <Ionicons
+              color={adaptiveColor('#a63d36')}
+              name="trash-outline"
+              size={21}
+            />
           </Pressable>
         </View>
       </View>
@@ -1122,7 +1143,7 @@ function DetailScreen({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons color="#52524f" name="add" size={18} />
+            <Ionicons color={adaptiveColor('#52524f')} name="add" size={18} />
           </Pressable>
           {tags.map((tag) => (
             <Pressable
@@ -1139,7 +1160,11 @@ function DetailScreen({
               <Text numberOfLines={1} style={styles.tagChipText}>
                 #{tag}
               </Text>
-              <Ionicons color="#777773" name="close" size={14} />
+              <Ionicons
+                color={adaptiveColor('#777773')}
+                name="close"
+                size={14}
+              />
             </Pressable>
           ))}
         </ScrollView>
@@ -1154,7 +1179,7 @@ function DetailScreen({
               onChangeText={setTagText}
               onSubmitEditing={addTag}
               placeholder="Tag name"
-              placeholderTextColor="#a3a3a0"
+              placeholderTextColor={adaptiveColor('#a3a3a0')}
               returnKeyType="done"
               style={styles.tagInput}
               value={tagText}
@@ -1172,7 +1197,11 @@ function DetailScreen({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Ionicons color="#777773" name="close" size={19} />
+              <Ionicons
+                color={adaptiveColor('#777773')}
+                name="close"
+                size={19}
+              />
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -1186,7 +1215,11 @@ function DetailScreen({
               ]}
             >
               <Ionicons
-                color={!tagText.trim() || savingTag ? '#b5b5b1' : '#333330'}
+                color={
+                  !tagText.trim() || savingTag
+                    ? adaptiveColor('#b5b5b1')
+                    : adaptiveColor('#333330')
+                }
                 name="checkmark"
                 size={20}
               />
@@ -1212,7 +1245,11 @@ function DetailScreen({
                 pressed && styles.buttonPressed,
               ]}
             >
-              <Ionicons color="#ffffff" name="open-outline" size={17} />
+              <Ionicons
+                color={adaptiveColor('#ffffff')}
+                name="open-outline"
+                size={17}
+              />
               <Text style={styles.openLinkButtonText}>Open original</Text>
             </Pressable>
             <Pressable
@@ -1225,7 +1262,7 @@ function DetailScreen({
               ]}
             >
               <Ionicons
-                color="#52524f"
+                color={adaptiveColor('#52524f')}
                 name={linkCopied ? 'checkmark' : 'copy-outline'}
                 size={18}
               />
@@ -1316,7 +1353,7 @@ function DetailScreen({
                 ]}
               >
                 <Ionicons
-                  color="#555552"
+                  color={adaptiveColor('#555552')}
                   name={comment ? 'pencil-outline' : 'add'}
                   size={17}
                 />
@@ -1886,7 +1923,11 @@ const EditorScreen = forwardRef(function EditorScreen(
                   pressed && styles.buttonPressed,
                 ]}
               >
-                <Ionicons color="#52524f" name="add" size={18} />
+                <Ionicons
+                  color={adaptiveColor('#52524f')}
+                  name="add"
+                  size={18}
+                />
               </Pressable>
               {tags.map((tag) => (
                 <Pressable
@@ -1906,7 +1947,11 @@ const EditorScreen = forwardRef(function EditorScreen(
                   <Text numberOfLines={1} style={styles.tagChipText}>
                     #{tag}
                   </Text>
-                  <Ionicons color="#777773" name="close" size={14} />
+                  <Ionicons
+                    color={adaptiveColor('#777773')}
+                    name="close"
+                    size={14}
+                  />
                 </Pressable>
               ))}
             </ScrollView>
@@ -1920,7 +1965,7 @@ const EditorScreen = forwardRef(function EditorScreen(
                   onChangeText={setTagText}
                   onSubmitEditing={addTag}
                   placeholder="Tag name"
-                  placeholderTextColor="#a3a3a0"
+                  placeholderTextColor={adaptiveColor('#a3a3a0')}
                   returnKeyType="done"
                   style={styles.tagInput}
                   value={tagText}
@@ -1938,7 +1983,11 @@ const EditorScreen = forwardRef(function EditorScreen(
                     pressed && styles.buttonPressed,
                   ]}
                 >
-                  <Ionicons color="#777773" name="close" size={19} />
+                  <Ionicons
+                    color={adaptiveColor('#777773')}
+                    name="close"
+                    size={19}
+                  />
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
@@ -1952,7 +2001,11 @@ const EditorScreen = forwardRef(function EditorScreen(
                   ]}
                 >
                   <Ionicons
-                    color={!tagText.trim() ? '#b5b5b1' : '#333330'}
+                    color={
+                      !tagText.trim()
+                        ? adaptiveColor('#b5b5b1')
+                        : adaptiveColor('#333330')
+                    }
                     name="checkmark"
                     size={20}
                   />
@@ -1969,7 +2022,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           scrollEnabled
           textAlignVertical="top"
           placeholder={isComment ? 'Add a thought…' : 'Start writing…'}
-          placeholderTextColor="#a3a3a3"
+          placeholderTextColor={adaptiveColor('#a3a3a3')}
           value={text}
           onChangeText={updateText}
           selection={selection}
@@ -2008,7 +2061,11 @@ const EditorScreen = forwardRef(function EditorScreen(
                   }
                   style={styles.removeImageButton}
                 >
-                  <Ionicons name="close" size={16} color="#ffffff" />
+                  <Ionicons
+                    name="close"
+                    size={16}
+                    color={adaptiveColor('#ffffff')}
+                  />
                 </Pressable>
               </View>
             ))}
@@ -2028,7 +2085,10 @@ const EditorScreen = forwardRef(function EditorScreen(
                 {recordingStatus === 'recording' ? (
                   <View style={styles.recordingDot} />
                 ) : (
-                  <ActivityIndicator color="#52524f" size="small" />
+                  <ActivityIndicator
+                    color={adaptiveColor('#52524f')}
+                    size="small"
+                  />
                 )}
                 <View>
                   <Text style={styles.recordingTitle}>
@@ -2122,7 +2182,11 @@ function EditorToolbar({
               pressed && styles.buttonPressed,
             ]}
           >
-            <Ionicons color="#333330" name="image-outline" size={21} />
+            <Ionicons
+              color={adaptiveColor('#333330')}
+              name="image-outline"
+              size={21}
+            />
           </Pressable>
         )}
         <Pressable
@@ -2136,7 +2200,11 @@ function EditorToolbar({
           ]}
         >
           <Ionicons
-            color={recordingDisabled ? '#b5b5b1' : '#333330'}
+            color={
+              recordingDisabled
+                ? adaptiveColor('#b5b5b1')
+                : adaptiveColor('#333330')
+            }
             name="mic-outline"
             size={21}
           />
@@ -2151,7 +2219,11 @@ function EditorToolbar({
           pressed && styles.buttonPressed,
         ]}
       >
-        <Ionicons color="#333330" name="chevron-down" size={22} />
+        <Ionicons
+          color={adaptiveColor('#333330')}
+          name="chevron-down"
+          size={22}
+        />
       </Pressable>
     </>
   );
@@ -2518,11 +2590,11 @@ export default function App() {
 const styles = StyleSheet.create({
   nativePage: {
     flex: 1,
-    backgroundColor: '#f7f7f5',
+    backgroundColor: adaptiveColor('#f7f7f5'),
   },
   screen: {
     flex: 1,
-    backgroundColor: '#f7f7f5',
+    backgroundColor: adaptiveColor('#f7f7f5'),
   },
   homeHeader: {
     flexDirection: 'row',
@@ -2533,7 +2605,7 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   title: {
-    color: '#1d1d1f',
+    color: adaptiveColor('#1d1d1f'),
     fontSize: 34,
     fontWeight: '700',
     letterSpacing: -1.1,
@@ -2544,7 +2616,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 21,
-    backgroundColor: '#1d1d1f',
+    backgroundColor: adaptiveColor('#1d1d1f'),
   },
   settingsContent: {
     paddingHorizontal: 22,
@@ -2554,10 +2626,10 @@ const styles = StyleSheet.create({
   settingsInput: {
     minHeight: 48,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
+    borderColor: adaptiveColor('#cececa'),
     borderRadius: 10,
-    backgroundColor: '#ffffff',
-    color: '#262626',
+    backgroundColor: adaptiveColor('#ffffff'),
+    color: adaptiveColor('#262626'),
     fontSize: 15,
     marginBottom: 14,
     paddingHorizontal: 12,
@@ -2580,7 +2652,7 @@ const styles = StyleSheet.create({
   },
   noteCard: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#d9d9d6',
+    borderBottomColor: adaptiveColor('#d9d9d6'),
     paddingVertical: 17,
   },
   noteCardPressed: {
@@ -2598,10 +2670,10 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 8,
-    backgroundColor: '#eeeeeb',
+    backgroundColor: adaptiveColor('#eeeeeb'),
   },
   noteSource: {
-    color: '#777773',
+    color: adaptiveColor('#777773'),
     fontSize: 11,
     fontWeight: '700',
     letterSpacing: 0.35,
@@ -2609,32 +2681,32 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   noteTitle: {
-    color: '#1d1d1f',
+    color: adaptiveColor('#1d1d1f'),
     fontSize: 17,
     fontWeight: '600',
     letterSpacing: -0.2,
     lineHeight: 22,
   },
   noteText: {
-    color: '#686865',
+    color: adaptiveColor('#686865'),
     fontSize: 14,
     lineHeight: 20,
     marginTop: 4,
   },
   noteByline: {
-    color: '#777773',
+    color: adaptiveColor('#777773'),
     fontSize: 12,
     lineHeight: 17,
     marginTop: 7,
   },
   enrichmentState: {
-    color: '#656560',
+    color: adaptiveColor('#656560'),
     fontSize: 12,
     marginTop: 8,
     textTransform: 'capitalize',
   },
   noteDate: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 12,
   },
   noteMeta: {
@@ -2654,20 +2726,20 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   syncDotSynced: {
-    backgroundColor: '#2f8f4e',
+    backgroundColor: adaptiveColor('#2f8f4e'),
   },
   syncDotPending: {
-    backgroundColor: '#d97706',
+    backgroundColor: adaptiveColor('#d97706'),
   },
   syncDotFailed: {
-    backgroundColor: '#d64545',
+    backgroundColor: adaptiveColor('#d64545'),
   },
   syncText: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 12,
   },
   noteTags: {
-    color: '#656560',
+    color: adaptiveColor('#656560'),
     fontSize: 12,
     fontWeight: '600',
     marginTop: 10,
@@ -2680,12 +2752,12 @@ const styles = StyleSheet.create({
     paddingBottom: 50,
   },
   emptyTitle: {
-    color: '#40403d',
+    color: adaptiveColor('#40403d'),
     fontSize: 17,
     fontWeight: '600',
   },
   emptyBody: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 15,
     lineHeight: 21,
     marginTop: 6,
@@ -2702,7 +2774,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 88,
     right: 88,
-    color: '#333330',
+    color: adaptiveColor('#333330'),
     fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
@@ -2718,9 +2790,9 @@ const styles = StyleSheet.create({
   },
   tagArea: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#dededb',
+    borderBottomColor: adaptiveColor('#dededb'),
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#e7e7e4',
+    borderTopColor: adaptiveColor('#e7e7e4'),
   },
   tagRow: {
     minHeight: 50,
@@ -2734,9 +2806,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
+    borderColor: adaptiveColor('#cececa'),
     borderRadius: 999,
-    backgroundColor: '#ffffff',
+    backgroundColor: adaptiveColor('#ffffff'),
   },
   tagChip: {
     maxWidth: 180,
@@ -2745,13 +2817,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     borderRadius: 999,
-    backgroundColor: '#ededeb',
+    backgroundColor: adaptiveColor('#ededeb'),
     paddingLeft: 10,
     paddingRight: 7,
   },
   tagChipText: {
     flexShrink: 1,
-    color: '#555551',
+    color: adaptiveColor('#555551'),
     fontSize: 12,
     fontWeight: '600',
   },
@@ -2766,10 +2838,10 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 38,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
+    borderColor: adaptiveColor('#cececa'),
     borderRadius: 10,
-    backgroundColor: '#ffffff',
-    color: '#262626',
+    backgroundColor: adaptiveColor('#ffffff'),
+    color: adaptiveColor('#262626'),
     fontSize: 15,
     paddingHorizontal: 11,
   },
@@ -2797,11 +2869,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 7,
     borderRadius: 10,
-    backgroundColor: '#1d1d1f',
+    backgroundColor: adaptiveColor('#1d1d1f'),
     paddingHorizontal: 13,
   },
   openLinkButtonText: {
-    color: '#ffffff',
+    color: adaptiveColor('#ffffff'),
     fontSize: 14,
     fontWeight: '600',
   },
@@ -2811,18 +2883,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
+    borderColor: adaptiveColor('#cececa'),
     borderRadius: 10,
-    backgroundColor: '#ffffff',
+    backgroundColor: adaptiveColor('#ffffff'),
     paddingHorizontal: 12,
   },
   copyLinkButtonText: {
-    color: '#52524f',
+    color: adaptiveColor('#52524f'),
     fontSize: 14,
     fontWeight: '600',
   },
   detailSource: {
-    color: '#777773',
+    color: adaptiveColor('#777773'),
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.5,
@@ -2830,7 +2902,7 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   detailHeadline: {
-    color: '#1d1d1f',
+    color: adaptiveColor('#1d1d1f'),
     fontSize: 26,
     fontWeight: '700',
     letterSpacing: -0.6,
@@ -2838,58 +2910,58 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   detailByline: {
-    color: '#686865',
+    color: adaptiveColor('#686865'),
     fontSize: 13,
     lineHeight: 19,
     marginBottom: 16,
   },
   detailPublished: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 12,
     marginBottom: 14,
   },
   detailDescription: {
-    color: '#52524f',
+    color: adaptiveColor('#52524f'),
     fontSize: 15,
     lineHeight: 22,
     marginBottom: 18,
   },
   detailText: {
-    color: '#2c2c2e',
+    color: adaptiveColor('#2c2c2e'),
     fontSize: 17,
     lineHeight: 27,
   },
   detailDate: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 12,
     marginTop: 28,
   },
   retryButton: {
     alignSelf: 'flex-start',
     borderRadius: 8,
-    backgroundColor: '#171717',
+    backgroundColor: adaptiveColor('#171717'),
     marginTop: 18,
     paddingHorizontal: 13,
     paddingVertical: 9,
   },
   retryButtonText: {
-    color: '#ffffff',
+    color: adaptiveColor('#ffffff'),
     fontSize: 14,
     fontWeight: '600',
   },
   contextArea: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d6d6d2',
+    borderTopColor: adaptiveColor('#d6d6d2'),
     marginTop: 28,
     paddingTop: 4,
   },
   contextHeading: {
-    color: '#171717',
+    color: adaptiveColor('#171717'),
     fontSize: 20,
     fontWeight: '700',
   },
   contextMeta: {
-    color: '#656560',
+    color: adaptiveColor('#656560'),
     fontSize: 13,
     lineHeight: 19,
     marginTop: 7,
@@ -2898,7 +2970,7 @@ const styles = StyleSheet.create({
     marginTop: 24,
   },
   contextLabel: {
-    color: '#52524f',
+    color: adaptiveColor('#52524f'),
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.4,
@@ -2906,14 +2978,14 @@ const styles = StyleSheet.create({
     textTransform: 'uppercase',
   },
   contextText: {
-    color: '#262626',
+    color: adaptiveColor('#262626'),
     fontSize: 15,
     lineHeight: 22,
   },
   contextCode: {
     borderRadius: 8,
-    backgroundColor: '#eeeeeb',
-    color: '#333330',
+    backgroundColor: adaptiveColor('#eeeeeb'),
+    color: adaptiveColor('#333330'),
     fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
     fontSize: 11,
     lineHeight: 16,
@@ -2926,12 +2998,12 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 240,
     borderRadius: 14,
-    backgroundColor: '#eeeeeb',
+    backgroundColor: adaptiveColor('#eeeeeb'),
   },
   relationText: {
     borderLeftWidth: 2,
-    borderLeftColor: '#d1d1cd',
-    color: '#3a3a38',
+    borderLeftColor: adaptiveColor('#d1d1cd'),
+    color: adaptiveColor('#3a3a38'),
     fontSize: 15,
     lineHeight: 22,
     marginBottom: 16,
@@ -2939,7 +3011,7 @@ const styles = StyleSheet.create({
   },
   commentSection: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d6d6d2',
+    borderTopColor: adaptiveColor('#d6d6d2'),
     marginTop: 30,
     paddingTop: 18,
   },
@@ -2955,22 +3027,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 16,
-    backgroundColor: '#e8e8e5',
+    backgroundColor: adaptiveColor('#e8e8e5'),
   },
   commentText: {
-    color: '#3a3a38',
+    color: adaptiveColor('#3a3a38'),
     fontSize: 16,
     lineHeight: 24,
     marginTop: 5,
   },
   contextUrl: {
-    color: '#656560',
+    color: adaptiveColor('#656560'),
     fontSize: 11,
     lineHeight: 16,
     marginTop: 6,
   },
   syncErrorText: {
-    color: '#a63d36',
+    color: adaptiveColor('#a63d36'),
     fontSize: 12,
     lineHeight: 18,
     marginTop: 18,
@@ -2991,20 +3063,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   headerButtonText: {
-    color: '#52524f',
+    color: adaptiveColor('#52524f'),
     fontSize: 16,
   },
   saveText: {
-    color: '#171717',
+    color: adaptiveColor('#171717'),
     fontSize: 16,
     fontWeight: '700',
   },
   disabledText: {
-    color: '#b5b5b1',
+    color: adaptiveColor('#b5b5b1'),
   },
   input: {
     flex: 1,
-    color: '#262626',
+    color: adaptiveColor('#262626'),
     fontSize: 18,
     lineHeight: 28,
     paddingHorizontal: 22,
@@ -3036,10 +3108,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 11,
-    backgroundColor: '#333330',
+    backgroundColor: adaptiveColor('#333330'),
   },
   keyboardDock: {
-    backgroundColor: '#f0f0ee',
+    backgroundColor: adaptiveColor('#f0f0ee'),
   },
   keyboardToolbar: {
     minHeight: 52,
@@ -3047,15 +3119,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d6d6d2',
-    backgroundColor: '#f0f0ee',
+    borderTopColor: adaptiveColor('#d6d6d2'),
+    backgroundColor: adaptiveColor('#f0f0ee'),
     paddingHorizontal: 8,
   },
   toolbarGroup: {
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: adaptiveColor('#ffffff'),
     paddingHorizontal: 2,
   },
   toolbarButton: {
@@ -3069,10 +3141,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: adaptiveColor('#ffffff'),
   },
   tabButtonText: {
-    color: '#333330',
+    color: adaptiveColor('#333330'),
     fontSize: 15,
     fontWeight: '600',
   },
@@ -3082,8 +3154,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#dededb',
-    backgroundColor: '#ffffff',
+    borderTopColor: adaptiveColor('#dededb'),
+    backgroundColor: adaptiveColor('#ffffff'),
     paddingHorizontal: 14,
     paddingVertical: 5,
   },
@@ -3096,15 +3168,15 @@ const styles = StyleSheet.create({
     width: 9,
     height: 9,
     borderRadius: 999,
-    backgroundColor: '#dc2626',
+    backgroundColor: adaptiveColor('#dc2626'),
   },
   recordingTitle: {
-    color: '#262626',
+    color: adaptiveColor('#262626'),
     fontSize: 14,
     fontWeight: '600',
   },
   recordingMode: {
-    color: '#8a8a86',
+    color: adaptiveColor('#8a8a86'),
     fontSize: 11,
     marginTop: 1,
   },
@@ -3119,7 +3191,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
   },
   cancelRecordingText: {
-    color: '#73736f',
+    color: adaptiveColor('#73736f'),
     fontSize: 14,
     fontWeight: '600',
   },
@@ -3129,17 +3201,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     borderRadius: 999,
-    backgroundColor: '#171717',
+    backgroundColor: adaptiveColor('#171717'),
     paddingHorizontal: 12,
   },
   stopSquare: {
     width: 9,
     height: 9,
     borderRadius: 2,
-    backgroundColor: '#ffffff',
+    backgroundColor: adaptiveColor('#ffffff'),
   },
   stopButtonText: {
-    color: '#ffffff',
+    color: adaptiveColor('#ffffff'),
     fontSize: 14,
     fontWeight: '700',
   },

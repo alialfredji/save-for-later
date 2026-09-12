@@ -1,4 +1,4 @@
-# Save for Later
+# Later.
 
 A local-first Expo application backed by a small Fastify API, PostgreSQL 16,
 durable local media storage, and optional Groq speech-to-text.

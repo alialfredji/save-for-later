@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Save for Later",
+    "name": "Later.",
     "slug": "save-for-later",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -9,13 +9,19 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.alialfredji.saveforlater",
+      "userInterfaceStyle": "automatic",
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      },
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Allow Save for Later to connect to your personal API on this network."
+        "NSLocalNetworkUsageDescription": "Later. needs access to your personal API on this network."
       }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -66,7 +72,19 @@
           }
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#ffffff",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "dark": {
+            "backgroundColor": "#111110",
+            "image": "./assets/splash-icon-dark.png"
+          }
+        }
+      ]
     ]
   }
 }
