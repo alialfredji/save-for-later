@@ -17,6 +17,24 @@ test('collects only canonical images, thumbnails, and avatars needing storage', 
   ]);
 });
 
+test('queues comment and article images only when those attachments exist', () => {
+  const candidates = collectMediaCandidates({
+    schemaVersion: 1,
+    comments: {
+      status: 'partial', capturedCount: 2, truncated: true,
+      items: [
+        { text: 'Text only', position: 0 },
+        { text: 'Image', position: 1, media: [{ id: 'comment-image', type: 'image', sourceUrl: 'https://example.com/comment.jpg', position: 0 }] },
+      ],
+    },
+    articles: [{ url: 'https://x.com/i/article/1', media: [{ id: 'article-image', type: 'image', sourceUrl: 'https://example.com/article.jpg', position: 0 }] }],
+  });
+  assert.deepEqual(candidates.map((candidate) => candidate.fieldPath), [
+    'comments.items.1.media.0.storagePath',
+    'articles.0.media.0.storagePath',
+  ]);
+});
+
 test('pinned lookup returns the callback shape requested by Undici', async () => {
   const addresses = [{ address: '203.0.113.1', family: 4 as const }, { address: '2001:db8::1', family: 6 as const }];
   const lookup = createPinnedLookup(addresses);

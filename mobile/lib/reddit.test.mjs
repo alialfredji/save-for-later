@@ -116,7 +116,10 @@ test('paste and share save immediately; enrichment only replaces processor-owned
   assert.equal(updated.sourceUrl, url);
   assert.equal(updated.annotation, 'my note');
   assert.deepEqual(updated.tags, ['keep']);
-  assert.deepEqual(updated.payload, payload);
+  assert.deepEqual(updated.payload.content, payload.content);
+  assert.deepEqual(updated.payload.comments, payload.comments);
+  assert.deepEqual(updated.payload.processing, payload.processing);
+  assert.equal(updated.payload.transcript.state, 'not_applicable');
 });
 
 test('failed capture remains retryable with the original receipt', async () => {

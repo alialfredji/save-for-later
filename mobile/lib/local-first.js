@@ -265,8 +265,10 @@ export function subscribeSavedItems(listener) {
   return () => listeners.delete(listener);
 }
 
-async function saveLocalItem(item, type) {
+async function saveLocalItem(itemOrBuild, type) {
   return serialize(async () => {
+    const item =
+      typeof itemOrBuild === 'function' ? itemOrBuild(items) : itemOrBuild;
     const existingIndex = items.findIndex(
       (candidate) => candidate._localId === item._localId,
     );
@@ -312,7 +314,7 @@ async function saveLocalItem(item, type) {
   });
 }
 
-export async function createSavedPayload(payload) {
+export async function createSavedPayload(payload, annotation, tags = []) {
   await loadLocalState();
   const now = new Date().toISOString();
   const localId = makeId('item');
@@ -322,29 +324,33 @@ export async function createSavedPayload(payload) {
       createdAt: now,
       updatedAt: now,
       payload,
-      tags: [],
+      ...(annotation !== undefined ? { annotation } : {}),
+      tags,
       _localId: localId,
     }),
     'create',
   );
 }
 
-export function createSavedItem(text) {
-  return createSavedPayload({ text });
+export function createSavedItem(text, tags = []) {
+  return createSavedPayload({ text }, undefined, tags);
 }
 
 export async function updateSavedItem(item, changes) {
   await loadLocalState();
   const { text, ...directChanges } = changes;
-  return saveLocalItem(
-    normalizeSavedItem({
-      ...item,
+  return saveLocalItem((currentItems) => {
+    const current = currentItems.find(
+      (candidate) => candidate._localId === item._localId,
+    );
+    if (!current) throw new Error('Saved item no longer exists.');
+    return normalizeSavedItem({
+      ...current,
       ...directChanges,
       updatedAt: new Date().toISOString(),
-      annotation: text === undefined ? item.annotation : text,
-    }),
-    'update',
-  );
+      annotation: text === undefined ? current.annotation : text,
+    });
+  }, 'update');
 }
 
 export async function deleteSavedItem(item) {

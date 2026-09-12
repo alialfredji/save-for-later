@@ -7,6 +7,7 @@ import test, { after, before } from 'node:test';
 import { buildApp } from '../src/app.js';
 import { createDatabase, type Database } from '../src/db.js';
 import type { FastifyInstance } from 'fastify';
+import { processOneWebLink } from '../src/web/worker.js';
 
 const url = process.env.TEST_DATABASE_URL;
 const integration = url ? test : test.skip;
@@ -16,8 +17,9 @@ let db: Database; let app: FastifyInstance; let transcriptionApp: FastifyInstanc
 before(async () => {
   if (!url) return;
   db = createDatabase(url);
-  await db.query('DROP TABLE IF EXISTS media_download_jobs, idempotency_keys, saved_items, schema_migrations CASCADE');
+  await db.query('DROP TABLE IF EXISTS raw_extractions, media_download_jobs, idempotency_keys, saved_items, schema_migrations CASCADE');
   await db.query(await readFile(new URL('../migrations/001_initial.sql', import.meta.url), 'utf8'));
+  await db.query(await readFile(new URL('../migrations/002_raw_extractions.sql', import.meta.url), 'utf8'));
   mediaRoot = await mkdtemp(join(tmpdir(), 'saved-media-'));
   app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
   transcriptionApp = await buildApp({
@@ -72,6 +74,87 @@ integration('rejects invalid payloads and unsupported contract versions', async 
   assert.equal(unknown.statusCode, 400);
   const version = await app.inject({ method: 'POST', url: '/v1/saved-items', headers: { ...headers, 'idempotency-key': 'invalid-2' }, payload: { itemType: 'note', payload: { schemaVersion: 2 } } });
   assert.equal(version.statusCode, 409);
+});
+
+integration('generic link saves first, extracts later, and preserves annotation and source URL', async () => {
+  const sourceUrl = 'https://example.com/start?utm_source=share';
+  const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'generic-link-1' };
+  const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers,
+    payload: { itemType: 'link', platform: null, sourceUrl, canonicalUrl: null, processStatus: 'pending', annotation: 'My note', payload: { schemaVersion: 1 }, tags: ['read'] } });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  assert.equal(created.json().item.payload.content, undefined);
+  const edited = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers, payload: { annotation: 'Updated note' } });
+  assert.equal(edited.statusCode, 200, edited.body);
+  assert.equal(await processOneWebLink(db, async () => ({
+    finalUrl: 'https://example.com/final', contentType: 'text/html', status: 200,
+    body: Buffer.from('<html><head><title>Example article</title><link rel="canonical" href="/clean"></head><body><article><p>Readable body</p></article></body></html>'), bytes: 150,
+  })), true);
+  const result = await app.inject({ method: 'GET', url: '/v1/saved-items', headers });
+  const item = result.json().items.find((entry: { id: string }) => entry.id === id);
+  assert.equal(item.sourceUrl, sourceUrl);
+  assert.equal(item.canonicalUrl, 'https://example.com/clean');
+  assert.equal(item.platform, null);
+  assert.equal(item.annotation, 'Updated note');
+  assert.deepEqual(item.tags, ['read']);
+  assert.equal(item.processStatus, 'complete');
+  assert.equal(item.payload.content.title, 'Example article');
+  assert.match(item.payload.content.text, /Readable body/);
+  const replay = await app.inject({ method: 'POST', url: '/v1/saved-items', headers,
+    payload: { itemType: 'link', platform: null, sourceUrl, canonicalUrl: null, processStatus: 'pending', annotation: 'My note', payload: { schemaVersion: 1 }, tags: ['read'] } });
+  assert.equal(replay.statusCode, 200);
+  assert.equal(replay.json().item.id, id);
+});
+
+integration('stores raw platform JSON separately and keeps retries idempotent', async () => {
+  const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'raw-social-1' };
+  const sourceUrl = 'https://www.youtube.com/watch?v=2Xiljy4xzbc';
+  const rawExtraction = {
+    captureId: 'youtube-attempt-1', platform: 'youtube', sourceUrl,
+    extractor: { name: 'youtube', version: 1 },
+    data: { sources: { publicPagePlayer: { videoDetails: { title: 'Example video' } } } },
+    capturedAt: '2026-09-12T10:00:00.000Z',
+  };
+  const body = { itemType: 'social', platform: 'youtube', sourceUrl, processStatus: 'complete', payload: { schemaVersion: 1, content: { text: 'Example video' } }, rawExtraction };
+  const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: body });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  assert.equal(created.json().item.rawExtraction, undefined);
+  const replay = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: body });
+  assert.equal(replay.statusCode, 200);
+  const url = `/v1/saved-items/${id}/raw-extractions`;
+  const first = await app.inject({ method: 'GET', url, headers });
+  assert.equal(first.statusCode, 200);
+  assert.equal(first.json().extractions.length, 1);
+  assert.deepEqual(first.json().extractions[0].data, rawExtraction.data);
+  const second = { ...rawExtraction, captureId: 'youtube-attempt-2', data: { sources: { publicPagePlayer: { videoDetails: { title: 'Updated video' } } } } };
+  const patch = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers, payload: { payload: { schemaVersion: 1, content: { text: 'Updated video' } }, rawExtraction: second } });
+  assert.equal(patch.statusCode, 200, patch.body);
+  await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers, payload: { payload: { schemaVersion: 1, content: { text: 'Updated video' } }, rawExtraction: second } });
+  const after = await app.inject({ method: 'GET', url, headers });
+  assert.equal(after.json().extractions.length, 2);
+  assert.equal(after.json().extractions[0].data.sources.publicPagePlayer.videoDetails.title, 'Updated video');
+  const invalid = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers, payload: { annotation: 'bad', rawExtraction: { ...second, platform: 'instagram', captureId: 'bad' } } });
+  assert.equal(invalid.statusCode, 400);
+  assert.equal((await app.inject({ method: 'GET', url: `/v1/saved-items`, headers })).json().items[0].annotation, '');
+  await app.inject({ method: 'DELETE', url: `/v1/saved-items/${id}`, headers });
+  assert.equal((await app.inject({ method: 'GET', url, headers })).json().extractions.length, 0);
+});
+
+integration('accepts inspectable raw examples for every integrated platform', async () => {
+  const examples = JSON.parse(await readFile(new URL('./fixtures/raw-extractions.json', import.meta.url), 'utf8'));
+  for (const [index, example] of examples.entries()) {
+    const headers = { authorization: `Bearer ${token}`, 'idempotency-key': `platform-example-${index}` };
+    const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: {
+      itemType: 'social', platform: example.platform, sourceUrl: example.sourceUrl,
+      processStatus: 'complete', payload: { schemaVersion: 1 },
+      rawExtraction: { ...example, captureId: `example-${index}`, capturedAt: '2026-09-12T10:00:00.000Z' },
+    } });
+    assert.equal(created.statusCode, 201, `${example.platform}: ${created.body}`);
+    const raw = await app.inject({ method: 'GET', url: `/v1/saved-items/${created.json().item.id}/raw-extractions`, headers });
+    assert.deepEqual(raw.json().extractions[0].data, example.data);
+    assert.equal(raw.json().extractions[0].platform, example.platform);
+  }
 });
 
 integration('serves only authenticated files inside MEDIA_ROOT', async () => {

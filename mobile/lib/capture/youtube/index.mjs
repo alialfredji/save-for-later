@@ -500,6 +500,11 @@ function videoFromPlayer(player, identity) {
   const details = player?.videoDetails || {};
   const microformat = player?.microformat?.playerMicroformatRenderer || {};
   const thumbnail = largestThumbnail(details.thumbnail?.thumbnails);
+  const count = (value) =>
+    /^(0|[1-9]\d*)$/.test(String(value ?? '')) &&
+    Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : undefined;
   return {
     content: {
       title: textValue(details.title),
@@ -508,7 +513,10 @@ function videoFromPlayer(player, identity) {
       body: textValue(details.shortDescription),
       publishedAt: textValue(microformat.publishDate || microformat.uploadDate),
       durationSeconds: Number(details.lengthSeconds) || undefined,
-      stats: details.viewCount ? { views: Number(details.viewCount) } : {},
+      stats: {
+        views: count(microformat.viewCount ?? details.viewCount),
+        likes: count(microformat.likeCount),
+      },
     },
     media: thumbnail ? [{ kind: 'thumbnail', position: 0, ...thumbnail }] : [],
     relations: [],
@@ -708,6 +716,7 @@ export async function enrichYouTubeUrl(value, options = {}) {
     }
     return {
       ...extractCommunityPost(initialData, identity),
+      rawSources: { publicPage: initialData },
       identity,
       resolvedUrl: response.url || identity.canonicalUrl,
       capturedAt,
@@ -732,7 +741,8 @@ export async function enrichYouTubeUrl(value, options = {}) {
     player?.videoDetails ? player : freshPlayer || {},
     identity,
   );
-  result = mergeOEmbed(result, await fetchOEmbed(identity, fetchImpl));
+  const oembed = await fetchOEmbed(identity, fetchImpl);
+  result = mergeOEmbed(result, oembed);
   const track = chooseCaptionTrack(
     captionTracks(freshPlayer).length > 0
       ? captionTracks(freshPlayer)
@@ -770,6 +780,7 @@ export async function enrichYouTubeUrl(value, options = {}) {
 
   return {
     ...result,
+    rawSources: { publicPagePlayer: player, freshPlayer, oembed },
     resolvedUrl: response.url || identity.canonicalUrl,
     capturedAt,
     extractor: { name: 'youtube', version: 1, source: 'public_page' },

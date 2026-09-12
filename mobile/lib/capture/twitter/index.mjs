@@ -247,15 +247,25 @@ async function requestJson(url, options) {
       redirect: 'error',
       headers: { Accept: 'application/json' },
     });
-    if (!response.ok)
-      throw new Error(`Public X source returned HTTP ${response.status}`);
     if (Number(response.headers.get('content-length')) > 2000000)
       throw new Error('X response exceeds 2 MB');
     const raw = await response.text();
     if (raw.length > 2000000) throw new Error('X response exceeds 2 MB');
     const result = JSON.parse(raw);
+    if (!response.ok)
+      throw Object.assign(
+        new Error(`Public X source returned HTTP ${response.status}`),
+        {
+          sourceData: result,
+        },
+      );
     if (result.code && result.code !== 200)
-      throw new Error(`Public X source returned code ${result.code}`);
+      throw Object.assign(
+        new Error(`Public X source returned code ${result.code}`),
+        {
+          sourceData: result,
+        },
+      );
     return result;
   } finally {
     clearTimeout(timer);
@@ -334,9 +344,17 @@ function mediaEntries(post) {
 }
 
 function articleChild(article, author) {
+  const entities = article.content?.entityMap || {};
   const body =
     (article.content?.blocks || [])
-      .map((block) => text(block.text))
+      .map((block) => {
+        if (block.type === 'atomic')
+          return (block.entityRanges || [])
+            .map((range) => text(entities[range.key]?.value?.data?.markdown))
+            .filter(Boolean)
+            .join('\n');
+        return text(block.text);
+      })
       .filter(Boolean)
       .join('\n\n') || text(article.content?.text || article.text || '');
   const identity = {
@@ -345,10 +363,27 @@ function articleChild(article, author) {
     objectId: String(article.id),
     canonicalUrl: `https://x.com/i/article/${article.id}`,
   };
-  const thumbnail = safeUrl(
-    article.cover_media?.media_info?.original_img_url,
-    IMAGE_HOSTS,
-  );
+  const images = [article.cover_media, ...(article.media_entities || [])]
+    .map((item) => ({
+      id: item?.media_id || item?.id,
+      remoteUrl: safeUrl(item?.media_info?.original_img_url, IMAGE_HOSTS),
+      width: item?.media_info?.original_img_width,
+      height: item?.media_info?.original_img_height,
+    }))
+    .filter((item) => item.remoteUrl)
+    .filter(
+      (item, index, all) =>
+        all.findIndex((other) => other.remoteUrl === item.remoteUrl) === index,
+    )
+    .slice(0, 50)
+    .map((item, position) => ({ ...item, kind: 'image', position }));
+  const links = [
+    ...new Set(
+      Object.values(entities)
+        .map((entity) => safeUrl(entity?.value?.data?.url))
+        .filter(Boolean),
+    ),
+  ].slice(0, 50);
   return {
     state: body ? 'complete' : 'partial',
     identity,
@@ -360,9 +395,8 @@ function articleChild(article, author) {
       modifiedAt: article.modified_at,
       raw: sanitize(article),
     },
-    media: thumbnail
-      ? [{ kind: 'image', remoteUrl: thumbnail, position: 0, role: 'cover' }]
-      : [],
+    media: images,
+    links,
     transcript: { state: 'not_applicable', reason: 'article' },
     warnings: body ? [] : ['Only the public article preview was returned'],
     extractor: { version: VERSION, source: 'fxtwitter_public_article' },
@@ -584,12 +618,14 @@ export async function enrichTwitterUrl(value, options = {}) {
   }
   const warnings = [];
   const sources = [];
+  const failedSources = {};
   const get = async (url, source) => {
     try {
       const data = await requestJson(url, options);
       sources.push(source);
       return data;
     } catch (error) {
+      if (error.sourceData) failedSources[source] = error.sourceData;
       warnings.push(error.message);
       return null;
     }
@@ -607,6 +643,7 @@ export async function enrichTwitterUrl(value, options = {}) {
     const user = data.user;
     return {
       identity,
+      rawSources: { fxtwitterPublicProfile: data },
       resolvedUrl: identity.canonicalUrl,
       content: {
         title: text(user.name),
@@ -652,13 +689,24 @@ export async function enrichTwitterUrl(value, options = {}) {
     String(post.id || post.id_str) !== identity.objectId ||
     (!post.text && !post.article)
   )
-    throw new Error(
-      'Public X post unavailable (deleted, protected, restricted or rate limited)',
+    throw Object.assign(
+      new Error(
+        'Public X post unavailable (deleted, protected, restricted or rate limited)',
+      ),
+      {
+        rawSources: {
+          publicSyndication: official,
+          fxtwitterPublicApi:
+            fallback || failedSources.fxtwitter_public_api || null,
+        },
+        extractor: { version: VERSION, sources, state: 'failed' },
+      },
     );
   const result = normalizePost(post, identity);
   await enrichLinks(result, options);
   return {
     ...result,
+    rawSources: { publicSyndication: official, fxtwitterPublicApi: fallback },
     warnings,
     extractor: {
       version: VERSION,

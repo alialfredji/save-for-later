@@ -98,7 +98,10 @@ explicitly reported zero.
 {
   "schemaVersion": 1,
   "content": {
+    "title": "Source title when known",
+    "description": "Source description when known",
     "text": "Source content in natural reading order",
+    "siteName": "Source site when known",
     "createdAt": "2026-09-11T12:00:00Z",
     "language": "en"
   },
@@ -191,9 +194,12 @@ explicitly reported zero.
 
 ### Content text
 
-Provider captions, titles, descriptions, and post bodies map to the single
-`content.text` field. Combine distinct text in natural reading order, separated
-by blank lines. Do not repeat a title that was derived from the body.
+For new captures, `content.title` and `content.description` retain those facts
+separately. `content.text` contains the source-authored body or caption in
+natural reading order. The optional `siteName` identifies a site, while
+`createdAt` remains the source's publication time. This additive schema version
+1 extension is compatible with already stored version 1 rows; old flattened
+`content.text` values remain readable without rewriting historical captures.
 
 The field contains source-authored content only. It never contains the user's
 `annotation`.
@@ -431,7 +437,8 @@ records counts before and after each pass.
    as `link`.
 4. Derive `source_url`, `canonical_url`, and `platform_item_id` from existing
    identity and capture fields without dropping the original URL.
-5. Combine distinct title/body/description values into `content.text`.
+5. Retain legacy flattened text where already stored; new captures separate title,
+   description, and body in the optional `content` fields.
 6. Normalize engagement aliases.
 7. Normalize media and attach transcripts to their video.
 8. Convert Threads conversation items and LinkedIn comment relations to the
