@@ -22,6 +22,7 @@ const authorSchema = z.object({
   name: nullableString(),
   handle: nullableString(),
   profileUrl: nullableUrl,
+  followers: z.number().int().nonnegative().nullable().optional(),
   avatar: z.object({ sourceUrl: z.url().max(4096), storagePath: nullableString(1024) }).strict().optional(),
 }).strict();
 
@@ -43,11 +44,12 @@ const mediaSchema = z.object({
 const commentSchema = z.object({
   id: nullableString(),
   parentId: nullableString(),
-  author: authorSchema.omit({ avatar: true }).optional(),
+  author: authorSchema.omit({ avatar: true, followers: true }).optional(),
   text: boundedString,
   createdAt: isoDate.nullable().optional(),
   likes: z.number().int().nonnegative().nullable().optional(),
   position: z.number().int().nonnegative(),
+  media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
 }).strict();
 
 export const payloadSchema = z.object({
@@ -78,6 +80,17 @@ export const payloadSchema = z.object({
     title: nullableString(10_000),
     description: nullableString(50_000),
   }).strict()).max(500).optional(),
+  articles: z.array(z.object({
+    url: z.url().max(4096),
+    sourcePostUrl: nullableUrl,
+    title: nullableString(10_000),
+    text: boundedString.optional(),
+    author: nullableString(10_000),
+    publishedAt: isoDate.nullable().optional(),
+    modifiedAt: isoDate.nullable().optional(),
+    links: z.array(z.url().max(4096)).max(50).optional(),
+    media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  }).strict()).max(3).optional(),
   processing: z.object({
     processorVersion: z.number().int().positive(),
     attempts: z.number().int().nonnegative(),
@@ -90,7 +103,12 @@ export const payloadSchema = z.object({
     }).strict()).max(100),
   }).strict().optional(),
 }).strict().superRefine((payload, context) => {
-  const bytes = (payload.media ?? []).reduce((total, media) => {
+  const allMedia = [
+    ...(payload.media ?? []),
+    ...(payload.comments?.items ?? []).flatMap((comment) => comment.media ?? []),
+    ...(payload.articles ?? []).flatMap((article) => article.media ?? []),
+  ];
+  const bytes = allMedia.reduce((total, media) => {
     const transcript = media.transcript;
     return total + Buffer.byteLength(transcript?.text ?? '') + Buffer.byteLength(JSON.stringify(transcript?.segments ?? []));
   }, 0);

@@ -509,12 +509,14 @@ function CapturedContext({ item }) {
     .filter((entry) => entry?.text);
   const comments = payload.comments?.items || [];
   const links = payload.links || [];
+  const articles = payload.articles || [];
 
   if (
     media.length === 0 &&
     transcripts.length === 0 &&
     comments.length === 0 &&
-    links.length === 0
+    links.length === 0 &&
+    articles.length === 0
   ) {
     return null;
   }
@@ -566,16 +568,83 @@ function CapturedContext({ item }) {
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Comments</Text>
           {comments.map((comment, index) => (
-            <Text
-              key={`${comment.id || 'comment'}-${index}`}
-              selectable
-              style={styles.relationText}
-            >
-              {comment.text || ''}
-            </Text>
+            <View key={`${comment.id || 'comment'}-${index}`}>
+              {(comment.author?.name || comment.likes != null) && (
+                <Text style={styles.contextLabel}>
+                  {[
+                    comment.author?.name,
+                    comment.likes != null ? `${comment.likes} likes` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
+              <Text selectable style={styles.relationText}>
+                {comment.text || ''}
+              </Text>
+              {(comment.media || [])
+                .filter((entry) => entry.type === 'image')
+                .map((entry, mediaIndex) => (
+                  <Image
+                    key={`${entry.id}-${mediaIndex}`}
+                    accessibilityLabel={
+                      entry.altText || `Comment image ${mediaIndex + 1}`
+                    }
+                    resizeMode="contain"
+                    source={authenticatedFileSource(
+                      entry.storagePath,
+                      entry.sourceUrl,
+                    )}
+                    style={styles.contextImage}
+                  />
+                ))}
+            </View>
           ))}
         </View>
       )}
+      {articles.map((article) => (
+        <View key={article.url} style={styles.contextSection}>
+          <Text style={styles.contextLabel}>Article</Text>
+          {article.title && (
+            <Text selectable style={styles.relationText}>
+              {article.title}
+            </Text>
+          )}
+          {article.text && (
+            <Text selectable style={styles.contextText}>
+              {article.text}
+            </Text>
+          )}
+          {(article.media || [])
+            .filter((entry) => entry.type === 'image')
+            .map((entry, index) => (
+              <Image
+                key={`${entry.id}-${index}`}
+                accessibilityLabel={
+                  entry.altText || `Article image ${index + 1}`
+                }
+                resizeMode="contain"
+                source={authenticatedFileSource(
+                  entry.storagePath,
+                  entry.sourceUrl,
+                )}
+                style={styles.contextImage}
+              />
+            ))}
+          <Pressable
+            onPress={() =>
+              Linking.openURL(article.url).catch(() =>
+                Alert.alert(
+                  'Could not open article',
+                  'This article could not be opened.',
+                ),
+              )
+            }
+          >
+            <Text style={styles.relationText}>Open article</Text>
+          </Pressable>
+        </View>
+      ))}
       {links.length > 0 && (
         <View style={styles.contextSection}>
           <Text style={styles.contextLabel}>Links</Text>

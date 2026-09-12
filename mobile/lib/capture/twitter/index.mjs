@@ -344,9 +344,17 @@ function mediaEntries(post) {
 }
 
 function articleChild(article, author) {
+  const entities = article.content?.entityMap || {};
   const body =
     (article.content?.blocks || [])
-      .map((block) => text(block.text))
+      .map((block) => {
+        if (block.type === 'atomic')
+          return (block.entityRanges || [])
+            .map((range) => text(entities[range.key]?.value?.data?.markdown))
+            .filter(Boolean)
+            .join('\n');
+        return text(block.text);
+      })
       .filter(Boolean)
       .join('\n\n') || text(article.content?.text || article.text || '');
   const identity = {
@@ -355,10 +363,27 @@ function articleChild(article, author) {
     objectId: String(article.id),
     canonicalUrl: `https://x.com/i/article/${article.id}`,
   };
-  const thumbnail = safeUrl(
-    article.cover_media?.media_info?.original_img_url,
-    IMAGE_HOSTS,
-  );
+  const images = [article.cover_media, ...(article.media_entities || [])]
+    .map((item) => ({
+      id: item?.media_id || item?.id,
+      remoteUrl: safeUrl(item?.media_info?.original_img_url, IMAGE_HOSTS),
+      width: item?.media_info?.original_img_width,
+      height: item?.media_info?.original_img_height,
+    }))
+    .filter((item) => item.remoteUrl)
+    .filter(
+      (item, index, all) =>
+        all.findIndex((other) => other.remoteUrl === item.remoteUrl) === index,
+    )
+    .slice(0, 50)
+    .map((item, position) => ({ ...item, kind: 'image', position }));
+  const links = [
+    ...new Set(
+      Object.values(entities)
+        .map((entity) => safeUrl(entity?.value?.data?.url))
+        .filter(Boolean),
+    ),
+  ].slice(0, 50);
   return {
     state: body ? 'complete' : 'partial',
     identity,
@@ -370,9 +395,8 @@ function articleChild(article, author) {
       modifiedAt: article.modified_at,
       raw: sanitize(article),
     },
-    media: thumbnail
-      ? [{ kind: 'image', remoteUrl: thumbnail, position: 0, role: 'cover' }]
-      : [],
+    media: images,
+    links,
     transcript: { state: 'not_applicable', reason: 'article' },
     warnings: body ? [] : ['Only the public article preview was returned'],
     extractor: { version: VERSION, source: 'fxtwitter_public_article' },

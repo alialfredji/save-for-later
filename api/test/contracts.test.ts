@@ -22,6 +22,21 @@ test('enforces media, comment, and total transcript limits', () => {
   assert.equal(parsePayload({ schemaVersion: 1, media: [{ id: '1', type: 'video', position: 0, transcript: { status: 'complete', text: 'x'.repeat(200_000) } }] }).media?.[0]?.transcript?.text?.length, 200_000);
 });
 
+test('accepts bounded article and comment media in version 1 payloads', () => {
+  const payload = parsePayload({
+    schemaVersion: 1,
+    author: { name: 'Creator', followers: 42 },
+    comments: {
+      status: 'partial', capturedCount: 1, reportedCount: 10, truncated: true,
+      items: [{ text: 'Reply', likes: 0, position: 0, media: [{ id: 'reply-image', type: 'image', sourceUrl: 'https://example.com/reply.jpg', position: 0 }] }],
+    },
+    articles: [{ url: 'https://x.com/i/article/123', sourcePostUrl: 'https://x.com/a/status/1', title: 'Article', text: 'Full body' }],
+  });
+  assert.equal(payload.author?.followers, 42);
+  assert.equal(payload.comments?.items[0]?.likes, 0);
+  assert.equal(payload.articles?.[0]?.text, 'Full body');
+});
+
 test('uses a conflict for an explicit unsupported schema version', () => {
   assert.throws(() => parsePayload({ schemaVersion: 2 }), (error) => error instanceof ApiError && error.statusCode === 409);
 });
