@@ -17,11 +17,33 @@ const transcriptSchema = z.object({
   segments: z.array(z.record(z.string(), z.unknown())).max(10_000).optional(),
 }).strict();
 
+const videoJobState = z.enum(['pending', 'running', 'complete', 'partial', 'failed', 'unavailable', 'not_applicable']);
+const videoError = z.object({ code: z.string().max(64), message: z.string().max(300) }).strict().nullable();
+const videoTelemetry = z.object({
+  bytes: z.number().int().nonnegative(),
+  download_ms: z.number().int().nonnegative(),
+  recognition_ms: z.number().int().nonnegative(),
+  total_ms: z.number().int().nonnegative(),
+}).strict();
+const videoTranscript = z.object({
+  state: videoJobState,
+  engine: z.literal('apple_speech_transcriber'),
+  text: z.string().max(MAX_TRANSCRIPT_BYTES),
+  items: z.array(z.object({
+    media_index: z.number().int().nonnegative().max(MAX_MEDIA_ITEMS - 1),
+    state: z.enum(['pending', 'running', 'complete', 'failed']),
+    text: z.string().max(MAX_TRANSCRIPT_BYTES),
+    error: videoError,
+    telemetry: videoTelemetry.optional(),
+  }).strict()).max(MAX_MEDIA_ITEMS),
+}).strict();
+
 const authorSchema = z.object({
   platformId: nullableString(),
   name: nullableString(),
   handle: nullableString(),
   profileUrl: nullableUrl,
+  followers: z.number().int().nonnegative().nullable().optional(),
   avatar: z.object({ sourceUrl: z.url().max(4096), storagePath: nullableString(1024) }).strict().optional(),
 }).strict();
 
@@ -43,11 +65,12 @@ const mediaSchema = z.object({
 const commentSchema = z.object({
   id: nullableString(),
   parentId: nullableString(),
-  author: authorSchema.omit({ avatar: true }).optional(),
+  author: authorSchema.omit({ avatar: true, followers: true }).optional(),
   text: boundedString,
   createdAt: isoDate.nullable().optional(),
   likes: z.number().int().nonnegative().nullable().optional(),
   position: z.number().int().nonnegative(),
+  media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
 }).strict();
 
 export const payloadSchema = z.object({
@@ -73,6 +96,13 @@ export const payloadSchema = z.object({
     capturedAt: isoDate,
   }).strict().optional(),
   media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  transcript: videoTranscript.optional(),
+  jobs: z.object({ transcription: z.object({
+    state: videoJobState,
+    attempts: z.number().int().nonnegative(),
+    updated_at: isoDate,
+    error: videoError,
+  }).strict() }).strict().optional(),
   comments: z.object({
     status: z.string().min(1).max(64),
     capturedCount: z.number().int().nonnegative(),
@@ -86,10 +116,22 @@ export const payloadSchema = z.object({
     title: nullableString(10_000),
     description: nullableString(50_000),
   }).strict()).max(500).optional(),
+  articles: z.array(z.object({
+    url: z.url().max(4096),
+    sourcePostUrl: nullableUrl,
+    title: nullableString(10_000),
+    text: boundedString.optional(),
+    author: nullableString(10_000),
+    publishedAt: isoDate.nullable().optional(),
+    modifiedAt: isoDate.nullable().optional(),
+    links: z.array(z.url().max(4096)).max(50).optional(),
+    media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  }).strict()).max(3).optional(),
   processing: z.object({
     processorVersion: z.number().int().positive(),
     attempts: z.number().int().nonnegative(),
     lastAttemptAt: isoDate.nullable().optional(),
+    methods: z.array(z.string().min(1).max(64)).max(10).optional(),
     issues: z.array(z.object({
       stage: z.string().min(1).max(128),
       code: z.string().min(1).max(128),
@@ -98,11 +140,17 @@ export const payloadSchema = z.object({
     }).strict()).max(100),
   }).strict().optional(),
 }).strict().superRefine((payload, context) => {
-  const bytes = (payload.media ?? []).reduce((total, media) => {
+  const allMedia = [
+    ...(payload.media ?? []),
+    ...(payload.comments?.items ?? []).flatMap((comment) => comment.media ?? []),
+    ...(payload.articles ?? []).flatMap((article) => article.media ?? []),
+  ];
+  const bytes = allMedia.reduce((total, media) => {
     const transcript = media.transcript;
     return total + Buffer.byteLength(transcript?.text ?? '') + Buffer.byteLength(JSON.stringify(transcript?.segments ?? []));
   }, 0);
-  if (bytes > MAX_TRANSCRIPT_BYTES) context.addIssue({ code: 'custom', message: 'Total transcript text exceeds 1 MiB' });
+  const itemBytes = (payload.transcript?.items ?? []).reduce((total, item) => total + Buffer.byteLength(item.text), 0);
+  if (bytes + itemBytes > MAX_TRANSCRIPT_BYTES) context.addIssue({ code: 'custom', message: 'Total transcript text exceeds 1 MiB' });
 });
 
 const savedItemObjectSchema = z.object({
@@ -126,6 +174,13 @@ const createSavedItemObjectSchema = savedItemObjectSchema.extend({
 export const createSavedItemSchema = createSavedItemObjectSchema.superRefine((item, context) => {
   if (item.itemType === 'social' && !item.platform) context.addIssue({ code: 'custom', path: ['platform'], message: 'Social items require a platform' });
   if (item.itemType !== 'note' && !item.sourceUrl) context.addIssue({ code: 'custom', path: ['sourceUrl'], message: 'Link and social items require a source URL' });
+  if (item.itemType === 'link') {
+    try {
+      const url = new URL(item.sourceUrl || '');
+      if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) throw new Error();
+    } catch { context.addIssue({ code: 'custom', path: ['sourceUrl'], message: 'Links require a public HTTPS URL without credentials or custom ports' }); }
+    if (item.platform) context.addIssue({ code: 'custom', path: ['platform'], message: 'Generic links cannot have a platform' });
+  }
 });
 
 export const patchSavedItemSchema = savedItemObjectSchema.partial().strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required');

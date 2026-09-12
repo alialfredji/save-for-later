@@ -102,11 +102,15 @@ export async function createSavedItem(item, idempotencyKey) {
 }
 
 export async function updateSavedItem(item, changes) {
+  const body =
+    item.itemType === 'link'
+      ? { annotation: item.annotation, tags: item.tags }
+      : writableSavedItem({ ...item, ...changes });
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(item.id)}`,
     {
       method: 'PATCH',
-      body: JSON.stringify(writableSavedItem({ ...item, ...changes })),
+      body: JSON.stringify(body),
     },
   );
   return result.item;
@@ -121,7 +125,7 @@ export async function deleteSavedItem(id) {
 export async function retryProcessing(id) {
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(id)}/process/retry`,
-    { method: 'POST' },
+    { method: 'POST', body: '{}' },
   );
   return result.item;
 }
@@ -137,6 +141,16 @@ export async function transcribeAudio(uri) {
   ).text;
 }
 
+export async function uploadImage(asset) {
+  const file = Platform.OS === 'web' ? asset.file : new File(asset.uri);
+  if (!file || !file.size)
+    throw new Error('The selected image could not be read.');
+  const form = new FormData();
+  form.append('file', file);
+  return (await client.request('/v1/files', { method: 'POST', body: form }))
+    .image;
+}
+
 export async function checkApiConnection(config) {
   const current = config || (await getApiConfig());
   const apiUrl = normalizeApiUrl(current.apiUrl);
@@ -147,6 +161,32 @@ export async function checkApiConnection(config) {
   return response.ok;
 }
 
+export async function fetchPublicCapture(url, options = {}) {
+  const result = await client.request('/v1/public-fetch', {
+    method: 'POST',
+    signal: options.signal,
+    body: JSON.stringify({
+      url: String(url),
+      method: options.method || 'GET',
+      redirect: options.redirect === 'manual' ? 'manual' : 'follow',
+      headers: Object.fromEntries(new Headers(options.headers).entries()),
+      body: options.body,
+    }),
+  });
+  const headers = new Headers({
+    'content-length': String(result.contentLength),
+  });
+  if (result.location) headers.set('location', result.location);
+  return {
+    ok: result.status >= 200 && result.status < 300,
+    status: result.status,
+    url: result.url,
+    headers,
+    text: async () => result.body,
+    json: async () => JSON.parse(result.body),
+  };
+}
+
 export function fileUrl(storagePath) {
   if (!cachedConfig?.apiUrl || !storagePath) return null;
   const path = String(storagePath)
@@ -155,6 +195,15 @@ export function fileUrl(storagePath) {
     .map(encodeURIComponent)
     .join('/');
   return `${cachedConfig.apiUrl}/v1/files/${path}`;
+}
+
+export async function webStoredImageUrl(storagePath) {
+  const config = await getApiConfig();
+  const response = await expoFetch(fileUrl(storagePath), {
+    headers: { Authorization: `Bearer ${config.token}` },
+  });
+  if (!response.ok) throw new Error('Could not load image.');
+  return URL.createObjectURL(await response.blob());
 }
 
 export function authenticatedFileSource(storagePath, sourceUrl) {

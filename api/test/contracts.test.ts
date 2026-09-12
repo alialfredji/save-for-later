@@ -22,6 +22,32 @@ test('enforces media, comment, and total transcript limits', () => {
   assert.equal(parsePayload({ schemaVersion: 1, media: [{ id: '1', type: 'video', position: 0, transcript: { status: 'complete', text: 'x'.repeat(200_000) } }] }).media?.[0]?.transcript?.text?.length, 200_000);
 });
 
+test('accepts bounded article and comment media in version 1 payloads', () => {
+  const payload = parsePayload({
+    schemaVersion: 1,
+    author: { name: 'Creator', followers: 42 },
+    comments: {
+      status: 'partial', capturedCount: 1, reportedCount: 10, truncated: true,
+      items: [{ text: 'Reply', likes: 0, position: 0, media: [{ id: 'reply-image', type: 'image', sourceUrl: 'https://example.com/reply.jpg', position: 0 }] }],
+    },
+    articles: [{ url: 'https://x.com/i/article/123', sourcePostUrl: 'https://x.com/a/status/1', title: 'Article', text: 'Full body' }],
+  });
+  assert.equal(payload.author?.followers, 42);
+  assert.equal(payload.comments?.items[0]?.likes, 0);
+  assert.equal(payload.articles?.[0]?.text, 'Full body');
+});
+
+test('accepts local video transcription jobs and rejects extra error fields', () => {
+  const payload = {
+    schemaVersion: 1,
+    media: [{ id: 'video-1', type: 'video', position: 0 }],
+    transcript: { state: 'pending', engine: 'apple_speech_transcriber', text: '', items: [{ media_index: 0, state: 'pending', text: '', error: null }] },
+    jobs: { transcription: { state: 'pending', attempts: 0, updated_at: new Date().toISOString(), error: null } },
+  };
+  assert.equal(parsePayload(payload).jobs?.transcription.state, 'pending');
+  assert.throws(() => parsePayload({ ...payload, jobs: { transcription: { ...payload.jobs.transcription, error: { code: 'failed', message: 'Failed', url: 'https://private.example/video' } } } }));
+});
+
 test('uses a conflict for an explicit unsupported schema version', () => {
   assert.throws(() => parsePayload({ schemaVersion: 2 }), (error) => error instanceof ApiError && error.statusCode === 409);
 });

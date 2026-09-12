@@ -26,6 +26,25 @@ test('sends bearer auth and preserves an idempotency key', async () => {
   assert.equal(received.url, 'https://api.example.test/v1/saved-items');
   assert.equal(received.options.headers.Authorization, 'Bearer secret');
   assert.equal(received.options.headers['Idempotency-Key'], 'action-1');
+  assert.equal(received.options.headers['Content-Type'], 'application/json');
+});
+
+test('bodyless retry POST omits JSON content type', async () => {
+  let headers;
+  const client = createApiClient({
+    getConfig: async () => ({
+      apiUrl: 'https://api.example.test',
+      token: 'secret',
+    }),
+    fetchImpl: async (_url, options) => {
+      headers = options.headers;
+      return new Response(JSON.stringify({ item: { id: '1' } }), {
+        status: 200,
+      });
+    },
+  });
+  await client.request('/v1/saved-items/1/process/retry', { method: 'POST' });
+  assert.equal(headers['Content-Type'], undefined);
 });
 
 test('surfaces the structured API error message', async () => {

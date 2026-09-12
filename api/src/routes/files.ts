@@ -3,11 +3,31 @@ import { realpath, stat } from 'node:fs/promises';
 import { basename, extname, relative, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { ApiError } from '../errors.js';
+import { DownloadError, storeImage } from '../media/download.js';
 
 const contentTypes: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
 
-export async function fileRoutes(app: FastifyInstance, mediaRoot: string) {
+export async function fileRoutes(app: FastifyInstance, mediaRoot: string, maxImageBytes: number) {
   const root = await realpath(resolve(mediaRoot));
+  app.post('/files', async (request, reply) => {
+    const part = await request.file({ limits: { files: 1, fileSize: maxImageBytes } });
+    if (!part || !part.mimetype.startsWith('image/')) {
+      throw new ApiError(400, 'INVALID_IMAGE_UPLOAD', 'Choose an image to upload');
+    }
+    const data = await part.toBuffer();
+    if (!data.length || part.file.truncated) {
+      throw new ApiError(400, 'INVALID_IMAGE_UPLOAD', 'Image is empty or too large');
+    }
+    try {
+      const image = await storeImage(data, part.mimetype, root);
+      return reply.code(201).send({ image });
+    } catch (error) {
+      if (error instanceof DownloadError) {
+        throw new ApiError(400, error.code, error.message);
+      }
+      throw error;
+    }
+  });
   app.get('/files/*', async (request, reply) => {
     const rawPath = (request.params as { '*': string })['*'];
     let decoded: string;

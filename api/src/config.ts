@@ -13,6 +13,7 @@ const envSchema = z.object({
   MEDIA_ROOT: z.string().min(1).default('./media'),
   MAX_IMAGE_BYTES: z.coerce.number().int().positive().default(20 * 1024 * 1024),
   MEDIA_DOWNLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+  WEB_ORIGIN: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
 });
 
 export type Config = {
@@ -24,6 +25,7 @@ export type Config = {
   mediaRoot: string;
   maxImageBytes: number;
   mediaDownloadConcurrency: number;
+  webOrigin?: string;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -37,5 +39,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mediaRoot: resolve(value.MEDIA_ROOT),
     maxImageBytes: value.MAX_IMAGE_BYTES,
     mediaDownloadConcurrency: value.MEDIA_DOWNLOAD_CONCURRENCY,
+    ...(value.WEB_ORIGIN ? { webOrigin: value.WEB_ORIGIN } : {}),
   };
 }

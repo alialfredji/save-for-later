@@ -1,3 +1,5 @@
+import { publicJson } from '../raw-extraction.mjs';
+
 const HOSTS = new Set([
   'instagram.com',
   'www.instagram.com',
@@ -191,10 +193,10 @@ export function parseInstagramPage(html, identity) {
     }),
   );
   const body =
+    post?.caption?.text ||
     post?.edge_media_to_caption?.edges
       ?.map((edge) => edge.node?.text || '')
       .join('\n') ||
-    post?.caption?.text ||
     profile?.biography ||
     structured?.articleBody ||
     structured?.caption ||
@@ -347,6 +349,9 @@ export function parseInstagramPage(html, identity) {
       shortcode: post?.shortcode || post?.code || null,
       mediaIds: nodes.map((node) => node.id || node.pk).filter(Boolean),
       structuredType: structured?.['@type'] || null,
+      post: publicJson(post || null),
+      profile: publicJson(profile || null),
+      structured: publicJson(structured || null),
     },
   };
 }

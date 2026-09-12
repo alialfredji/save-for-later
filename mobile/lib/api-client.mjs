@@ -8,7 +8,7 @@ export function createApiClient({ getConfig, fetchImpl = globalThis.fetch }) {
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${token}`,
-        ...(options.body instanceof FormData
+        ...(options.body === undefined || options.body instanceof FormData
           ? {}
           : { 'Content-Type': 'application/json' }),
         ...options.headers,
