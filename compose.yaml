@@ -1,0 +1,43 @@
+name: save-for-later
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    container_name: ps-save-for-later-api
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    env_file:
+      - ../../secrets/apps/save_for_later.env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+      MEDIA_ROOT: /data/media
+      WEB_ORIGIN: https://later.alfredji.com
+    volumes:
+      - ../../data/save-for-later/media:/data/media
+    networks:
+      - edge
+      - database
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  edge:
+    external: true
+    name: personal-server-edge
+  database:
+    external: true
+    name: personal-server-database
