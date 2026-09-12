@@ -1742,23 +1742,25 @@ export default function App() {
             onSettings={() => setScreen('settings')}
           />
           {selectedItem ? (
-            <NativePage onBack={closeItem}>
-              {(close) => (
-                <NoteDetailScreen
-                  item={selectedItem}
-                  onBack={close}
-                  onDelete={deleteItem}
-                  onEdit={() => {
-                    impactHaptic();
-                    setEditorSession((current) => current + 1);
-                    setScreen('editor');
-                  }}
-                  onRetry={() => retryEnrichment(selectedItem)}
-                  onRetryTranscript={() => retryTranscript(selectedItem)}
-                  onUpdate={replaceItem}
-                />
-              )}
-            </NativePage>
+            <View style={styles.pageOverlay}>
+              <NativePage onBack={closeItem}>
+                {(close) => (
+                  <NoteDetailScreen
+                    item={selectedItem}
+                    onBack={close}
+                    onDelete={deleteItem}
+                    onEdit={() => {
+                      impactHaptic();
+                      setEditorSession((current) => current + 1);
+                      setScreen('editor');
+                    }}
+                    onRetry={() => retryEnrichment(selectedItem)}
+                    onRetryTranscript={() => retryTranscript(selectedItem)}
+                    onUpdate={replaceItem}
+                  />
+                )}
+              </NativePage>
+            </View>
           ) : null}
         </View>
         <Modal
@@ -1808,9 +1810,9 @@ export default function App() {
 
 const styles = StyleSheet.create({
   appStack: { flex: 1 },
+  pageOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 1 },
   nativePage: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 1,
+    flex: 1,
     backgroundColor: '#f7f7f5',
   },
   screen: {
