@@ -148,7 +148,9 @@ export function noteDetailModel(item) {
     sourceUrl,
     sourceName: isPersonal
       ? 'Note'
-      : content.siteName || PLATFORM_NAMES[item.platform] || 'Link',
+      : item.itemType === 'social'
+        ? PLATFORM_NAMES[item.platform] || content.siteName || 'Social'
+        : content.siteName || 'Link',
     tabs,
     thumbnail,
     title,

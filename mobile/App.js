@@ -642,7 +642,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   const isComment = mode === 'comment';
   const initialText = item?.annotation || '';
   const [text, setText] = useState(initialText);
-  const [tags, setTags] = useState([]);
+  const initialTags = item?.tags || [];
+  const [tags, setTags] = useState(initialTags);
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
   const initialImages = isComment
@@ -673,6 +674,9 @@ const EditorScreen = forwardRef(function EditorScreen(
   const localFinalTranscriptRef = useRef([]);
   const localInterimTranscriptRef = useRef('');
   const cloudRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const canSave = Boolean(
+    item || text.trim() || images.length || tags.length || tagText.trim(),
+  );
 
   const updateText = (value) => {
     textRef.current = value;
@@ -1019,7 +1023,8 @@ const EditorScreen = forwardRef(function EditorScreen(
   function closeWithDirtyCheck() {
     if (
       textRef.current === initialText &&
-      tags.length === 0 &&
+      tags.length === initialTags.length &&
+      tags.every((tag, index) => tag === initialTags[index]) &&
       !tagText.trim() &&
       images.length === initialImages.length &&
       images.every((entry, index) => entry.id === initialImages[index].id)
@@ -1059,7 +1064,7 @@ const EditorScreen = forwardRef(function EditorScreen(
   };
 
   const save = async () => {
-    if ((!text.trim() && !images.length && !(item && isComment)) || saving) {
+    if (!canSave || saving) {
       return;
     }
 
@@ -1090,6 +1095,7 @@ const EditorScreen = forwardRef(function EditorScreen(
       const savedItem = item
         ? await updateSavedItem(item, {
             annotation: text,
+            tags: savedTags,
             payload: isComment
               ? { ...item.payload, annotationMedia: media }
               : { ...item.payload, media },
@@ -1140,11 +1146,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            disabled={
-              (!text.trim() && !images.length && !(item && isComment)) ||
-              saving ||
-              recordingStatus !== 'idle'
-            }
+            disabled={!canSave || saving || recordingStatus !== 'idle'}
             hitSlop={10}
             onPress={save}
             style={({ pressed }) => [
@@ -1155,9 +1157,7 @@ const EditorScreen = forwardRef(function EditorScreen(
             <Text
               style={[
                 styles.saveText,
-                ((!text.trim() && !images.length && !(item && isComment)) ||
-                  saving ||
-                  recordingStatus !== 'idle') &&
+                (!canSave || saving || recordingStatus !== 'idle') &&
                   styles.disabledText,
               ]}
             >
@@ -1166,98 +1166,94 @@ const EditorScreen = forwardRef(function EditorScreen(
           </Pressable>
         </View>
 
-        {!item && (
-          <View style={styles.tagArea}>
-            <ScrollView
-              horizontal
-              keyboardShouldPersistTaps="handled"
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.tagRow}
+        <View style={styles.tagArea}>
+          <ScrollView
+            horizontal
+            keyboardShouldPersistTaps="handled"
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.tagRow}
+          >
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add tag"
+              onPress={() => setAddingTag(true)}
+              style={({ pressed }) => [
+                styles.addTagButton,
+                pressed && styles.buttonPressed,
+              ]}
             >
+              <Ionicons color="#52524f" name="add" size={18} />
+            </Pressable>
+            {tags.map((tag) => (
               <Pressable
+                key={tag}
                 accessibilityRole="button"
-                accessibilityLabel="Add tag"
-                onPress={() => setAddingTag(true)}
+                accessibilityLabel={`Remove ${tag} tag`}
+                onPress={() =>
+                  setTags((current) => current.filter((entry) => entry !== tag))
+                }
                 style={({ pressed }) => [
-                  styles.addTagButton,
+                  styles.tagChip,
                   pressed && styles.buttonPressed,
                 ]}
               >
-                <Ionicons color="#52524f" name="add" size={18} />
+                <Text numberOfLines={1} style={styles.tagChipText}>
+                  #{tag}
+                </Text>
+                <Ionicons color="#777773" name="close" size={14} />
               </Pressable>
-              {tags.map((tag) => (
-                <Pressable
-                  key={tag}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Remove ${tag} tag`}
-                  onPress={() =>
-                    setTags((current) =>
-                      current.filter((entry) => entry !== tag),
-                    )
-                  }
-                  style={({ pressed }) => [
-                    styles.tagChip,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Text numberOfLines={1} style={styles.tagChipText}>
-                    #{tag}
-                  </Text>
-                  <Ionicons color="#777773" name="close" size={14} />
-                </Pressable>
-              ))}
-            </ScrollView>
-            {addingTag && (
-              <View style={styles.tagInputRow}>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                  maxLength={32}
-                  onChangeText={setTagText}
-                  onSubmitEditing={addTag}
-                  placeholder="Tag name"
-                  placeholderTextColor="#a3a3a0"
-                  returnKeyType="done"
-                  style={styles.tagInput}
-                  value={tagText}
+            ))}
+          </ScrollView>
+          {addingTag && (
+            <View style={styles.tagInputRow}>
+              <TextInput
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                maxLength={32}
+                onChangeText={setTagText}
+                onSubmitEditing={addTag}
+                placeholder="Tag name"
+                placeholderTextColor="#a3a3a0"
+                returnKeyType="done"
+                style={styles.tagInput}
+                value={tagText}
+              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Cancel adding tag"
+                hitSlop={8}
+                onPress={() => {
+                  setAddingTag(false);
+                  setTagText('');
+                }}
+                style={({ pressed }) => [
+                  styles.smallIconButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons color="#777773" name="close" size={19} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Save tag"
+                disabled={!tagText.trim()}
+                hitSlop={8}
+                onPress={addTag}
+                style={({ pressed }) => [
+                  styles.smallIconButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={!tagText.trim() ? '#b5b5b1' : '#333330'}
+                  name="checkmark"
+                  size={20}
                 />
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Cancel adding tag"
-                  hitSlop={8}
-                  onPress={() => {
-                    setAddingTag(false);
-                    setTagText('');
-                  }}
-                  style={({ pressed }) => [
-                    styles.smallIconButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons color="#777773" name="close" size={19} />
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Save tag"
-                  disabled={!tagText.trim()}
-                  hitSlop={8}
-                  onPress={addTag}
-                  style={({ pressed }) => [
-                    styles.smallIconButton,
-                    pressed && styles.buttonPressed,
-                  ]}
-                >
-                  <Ionicons
-                    color={!tagText.trim() ? '#b5b5b1' : '#333330'}
-                    name="checkmark"
-                    size={20}
-                  />
-                </Pressable>
-              </View>
-            )}
-          </View>
-        )}
+              </Pressable>
+            </View>
+          )}
+        </View>
 
         <TextInput
           ref={inputRef}
@@ -1455,6 +1451,7 @@ function EditorToolbar({
 export default function App() {
   const editorRef = useRef(null);
   const [screen, setScreen] = useState('home');
+  const [editorSession, setEditorSession] = useState(0);
   const [apiConfig, setApiConfig] = useState({ apiUrl: '', token: '' });
   const [configLoaded, setConfigLoaded] = useState(false);
   const [items, setItems] = useState([]);
@@ -1674,6 +1671,7 @@ export default function App() {
   const addItem = () => {
     impactHaptic();
     setSelectedItemId(null);
+    setEditorSession((current) => current + 1);
     setScreen('editor');
   };
 
@@ -1733,24 +1731,7 @@ export default function App() {
   return (
     <KeyboardProvider>
       <SafeAreaProvider>
-        {selectedItem ? (
-          <NativePage onBack={closeItem}>
-            {(close) => (
-              <NoteDetailScreen
-                item={selectedItem}
-                onBack={close}
-                onDelete={deleteItem}
-                onEdit={() => {
-                  impactHaptic();
-                  setScreen('editor');
-                }}
-                onRetry={() => retryEnrichment(selectedItem)}
-                onRetryTranscript={() => retryTranscript(selectedItem)}
-                onUpdate={replaceItem}
-              />
-            )}
-          </NativePage>
-        ) : (
+        <View style={styles.appStack}>
           <HomeScreen
             items={items}
             loading={loading}
@@ -1760,7 +1741,26 @@ export default function App() {
             onRefresh={loadItems}
             onSettings={() => setScreen('settings')}
           />
-        )}
+          {selectedItem ? (
+            <NativePage onBack={closeItem}>
+              {(close) => (
+                <NoteDetailScreen
+                  item={selectedItem}
+                  onBack={close}
+                  onDelete={deleteItem}
+                  onEdit={() => {
+                    impactHaptic();
+                    setEditorSession((current) => current + 1);
+                    setScreen('editor');
+                  }}
+                  onRetry={() => retryEnrichment(selectedItem)}
+                  onRetryTranscript={() => retryTranscript(selectedItem)}
+                  onUpdate={replaceItem}
+                />
+              )}
+            </NativePage>
+          ) : null}
+        </View>
         <Modal
           allowSwipeDismissal={false}
           animationType="slide"
@@ -1770,7 +1770,7 @@ export default function App() {
         >
           <EditorScreen
             ref={editorRef}
-            key={`${selectedItem?._localId || 'new'}:${
+            key={`${editorSession}:${selectedItem?._localId || 'new'}:${
               selectedItem && selectedItem.itemType !== 'note'
                 ? 'comment'
                 : 'note'
@@ -1807,8 +1807,10 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  appStack: { flex: 1 },
   nativePage: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 1,
     backgroundColor: '#f7f7f5',
   },
   screen: {

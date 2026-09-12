@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   MAX_COMMENTS,
   MAX_MEDIA,
+  applySavedItemChanges,
   canonicalPayloadFromExtraction,
   normalizeSavedItem,
   validateSavedItem,
@@ -11,6 +12,28 @@ import {
   writableSavedItemUpdate,
 } from './saved-item.mjs';
 import { rawExtractionFromResult } from './capture/raw-extraction.mjs';
+
+test('editing a note preserves the submitted text and tags', () => {
+  const original = normalizeSavedItem({
+    itemType: 'note',
+    annotation: 'Before',
+    tags: ['old'],
+    payload: { schemaVersion: 1 },
+  });
+  const updated = applySavedItemChanges(
+    original,
+    { annotation: 'After', tags: ['new'] },
+    '2026-09-12T12:00:00.000Z',
+  );
+  assert.equal(updated.annotation, 'After');
+  assert.deepEqual(updated.tags, ['new']);
+  assert.equal(updated.updatedAt, '2026-09-12T12:00:00.000Z');
+  assert.equal(
+    applySavedItemChanges(updated, { text: 'Legacy edit' }, updated.updatedAt)
+      .annotation,
+    'Legacy edit',
+  );
+});
 
 test('normalizes a social capture at the adapter boundary', () => {
   const item = normalizeSavedItem({

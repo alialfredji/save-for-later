@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Ionicons } from '@expo/vector-icons';
+import { FontAwesome6, Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
@@ -43,6 +43,17 @@ const COLORS = {
   muted: '#777773',
   line: '#e5e5e1',
   error: '#a63d36',
+};
+
+const PLATFORM_ICONS = {
+  instagram: 'instagram',
+  linkedin: 'linkedin',
+  reddit: 'reddit',
+  substack: 'newspaper',
+  threads: 'threads',
+  tiktok: 'tiktok',
+  twitter: 'x-twitter',
+  youtube: 'youtube',
 };
 
 function softHaptic() {
@@ -452,9 +463,22 @@ export default function NoteDetailScreen({
         >
           <Ionicons color={COLORS.text} name="chevron-back" size={24} />
         </Pressable>
-        <Text numberOfLines={1} style={styles.headerTitle}>
-          {model.isPersonal ? 'Note' : model.sourceName}
-        </Text>
+        <View style={styles.headerIdentity}>
+          <FontAwesome6
+            color={COLORS.text}
+            name={
+              model.isPersonal
+                ? 'note-sticky'
+                : item.itemType === 'link'
+                  ? 'link'
+                  : PLATFORM_ICONS[item.platform] || 'link'
+            }
+            size={16}
+          />
+          <Text numberOfLines={1} style={styles.headerTitle}>
+            {model.sourceName}
+          </Text>
+        </View>
         <Pressable
           accessibilityLabel="More options"
           accessibilityRole="button"
@@ -722,12 +746,6 @@ export default function NoteDetailScreen({
                     ]}
                   />
                 )}
-                <View pointerEvents="none" style={styles.videoOverlay}>
-                  <View style={styles.playPill}>
-                    <Ionicons color="#ffffff" name="play" size={19} />
-                    <Text style={styles.playPillText}>Open video</Text>
-                  </View>
-                </View>
               </Pressable>
             ) : null}
             {transcript ? (
@@ -752,16 +770,12 @@ export default function NoteDetailScreen({
                 </Text>
               </View>
             ) : (
-              <EmptyState
-                icon="text-outline"
-                title="No transcript yet"
-                detail={
-                  model.transcript?.state === 'running' ||
-                  model.transcript?.state === 'pending'
-                    ? 'Transcription is in progress.'
-                    : 'You can watch the video on the original post.'
-                }
-              />
+              <Text style={styles.videoEmptyTranscript}>
+                {model.transcript?.state === 'running' ||
+                model.transcript?.state === 'pending'
+                  ? 'Transcription in progress…'
+                  : 'No transcript yet'}
+              </Text>
             )}
             {['failed', 'partial', 'unavailable'].includes(
               model.transcript?.state,
@@ -972,7 +986,7 @@ export default function NoteDetailScreen({
               ]}
             >
               <Ionicons color="#ffffff" name="open-outline" size={17} />
-              <Text style={styles.openText}>Open original</Text>
+              <Text style={styles.openText}>Open</Text>
             </Pressable>
             <Pressable
               accessibilityLabel="Copy link"
@@ -980,11 +994,11 @@ export default function NoteDetailScreen({
               onPress={() => copyText(model.sourceUrl, 'Link copied')}
               style={({ pressed }) => [
                 styles.copyButton,
-                styles.iconButton,
                 pressed && styles.pressed,
               ]}
             >
               <Ionicons color={COLORS.text} name="copy-outline" size={19} />
+              <Text style={styles.copyText}>Copy</Text>
             </Pressable>
           </>
         ) : null}
@@ -1168,10 +1182,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerRight: { alignItems: 'flex-end', paddingRight: 12 },
-  headerTitle: {
+  headerIdentity: {
     position: 'absolute',
     left: 72,
     right: 72,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  headerTitle: {
     color: COLORS.text,
     fontSize: 16,
     fontWeight: '600',
@@ -1287,25 +1307,10 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   textActionLabel: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
-  videoThumb: { marginBottom: 28, alignItems: 'center' },
+  videoThumb: { marginBottom: 18, alignItems: 'center' },
   videoImage: { borderRadius: 14 },
   videoPlaceholder: { backgroundColor: '#ecece9' },
-  videoOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  playPill: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    borderRadius: 999,
-    backgroundColor: '#1d1d1fcc',
-  },
-  playPillText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  videoEmptyTranscript: { color: COLORS.muted, fontSize: 14, marginTop: 3 },
   transcriptArea: { marginTop: 5 },
   retryAction: {
     alignSelf: 'flex-start',
@@ -1431,7 +1436,6 @@ const styles = StyleSheet.create({
     borderColor: '#d1d1ce',
     backgroundColor: COLORS.paper,
   },
-  iconButton: { width: 45, paddingHorizontal: 0 },
   copyText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
   pressed: { opacity: 0.68 },
   feedback: {

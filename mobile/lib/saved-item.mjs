@@ -375,6 +375,20 @@ export function normalizeSavedItem(input) {
   };
 }
 
+export function applySavedItemChanges(current, changes, updatedAt) {
+  const { text, ...directChanges } = changes;
+  return normalizeSavedItem({
+    ...current,
+    ...directChanges,
+    updatedAt,
+    annotation: Object.hasOwn(directChanges, 'annotation')
+      ? directChanges.annotation
+      : text === undefined
+        ? current.annotation
+        : text,
+  });
+}
+
 export function validateSavedItem(item) {
   const issues = [];
   if (!ITEM_TYPES.has(item.itemType)) issues.push('invalid itemType');
