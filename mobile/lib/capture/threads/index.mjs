@@ -1,3 +1,5 @@
+import { publicJson } from '../raw-extraction.mjs';
+
 const HOSTS = new Set([
   'threads.com',
   'www.threads.com',
@@ -427,6 +429,10 @@ export function parseThreadsPage(html, identity) {
         .filter(Boolean),
       profileId: profile?.pk || profile?.id || null,
       publicConversationCount: conversations.length,
+      post: publicJson(root || null),
+      profile: publicJson(profile || null),
+      structured: publicJson(structured || null),
+      conversations: publicJson(conversations),
     },
   };
 }

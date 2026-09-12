@@ -247,15 +247,25 @@ async function requestJson(url, options) {
       redirect: 'error',
       headers: { Accept: 'application/json' },
     });
-    if (!response.ok)
-      throw new Error(`Public X source returned HTTP ${response.status}`);
     if (Number(response.headers.get('content-length')) > 2000000)
       throw new Error('X response exceeds 2 MB');
     const raw = await response.text();
     if (raw.length > 2000000) throw new Error('X response exceeds 2 MB');
     const result = JSON.parse(raw);
+    if (!response.ok)
+      throw Object.assign(
+        new Error(`Public X source returned HTTP ${response.status}`),
+        {
+          sourceData: result,
+        },
+      );
     if (result.code && result.code !== 200)
-      throw new Error(`Public X source returned code ${result.code}`);
+      throw Object.assign(
+        new Error(`Public X source returned code ${result.code}`),
+        {
+          sourceData: result,
+        },
+      );
     return result;
   } finally {
     clearTimeout(timer);
@@ -584,12 +594,14 @@ export async function enrichTwitterUrl(value, options = {}) {
   }
   const warnings = [];
   const sources = [];
+  const failedSources = {};
   const get = async (url, source) => {
     try {
       const data = await requestJson(url, options);
       sources.push(source);
       return data;
     } catch (error) {
+      if (error.sourceData) failedSources[source] = error.sourceData;
       warnings.push(error.message);
       return null;
     }
@@ -607,6 +619,7 @@ export async function enrichTwitterUrl(value, options = {}) {
     const user = data.user;
     return {
       identity,
+      rawSources: { fxtwitterPublicProfile: data },
       resolvedUrl: identity.canonicalUrl,
       content: {
         title: text(user.name),
@@ -652,13 +665,24 @@ export async function enrichTwitterUrl(value, options = {}) {
     String(post.id || post.id_str) !== identity.objectId ||
     (!post.text && !post.article)
   )
-    throw new Error(
-      'Public X post unavailable (deleted, protected, restricted or rate limited)',
+    throw Object.assign(
+      new Error(
+        'Public X post unavailable (deleted, protected, restricted or rate limited)',
+      ),
+      {
+        rawSources: {
+          publicSyndication: official,
+          fxtwitterPublicApi:
+            fallback || failedSources.fxtwitter_public_api || null,
+        },
+        extractor: { version: VERSION, sources, state: 'failed' },
+      },
     );
   const result = normalizePost(post, identity);
   await enrichLinks(result, options);
   return {
     ...result,
+    rawSources: { publicSyndication: official, fxtwitterPublicApi: fallback },
     warnings,
     extractor: {
       version: VERSION,

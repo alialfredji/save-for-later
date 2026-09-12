@@ -1,0 +1,38 @@
+[
+  {
+    "platform": "youtube",
+    "sourceUrl": "https://www.youtube.com/watch?v=2Xiljy4xzbc",
+    "extractor": { "name": "youtube", "version": 1 },
+    "data": { "sources": { "publicPagePlayer": { "videoDetails": { "videoId": "2Xiljy4xzbc", "title": "Example video" } } } }
+  },
+  {
+    "platform": "instagram",
+    "sourceUrl": "https://www.instagram.com/p/DcnChHjqVxl/",
+    "extractor": { "name": "instagram", "version": 1 },
+    "data": { "sources": [{ "source": "public_page", "post": { "shortcode": "DcnChHjqVxl", "caption": { "text": "Example caption" } } }] }
+  },
+  {
+    "platform": "tiktok",
+    "sourceUrl": "https://www.tiktok.com/@butterflymoments.se/video/7672082875675675926",
+    "extractor": { "version": "tiktok-v1" },
+    "data": { "sources": { "item": { "id": "7672082875675675926", "desc": "Example video" }, "oembed": { "title": "Example video" } } }
+  },
+  {
+    "platform": "linkedin",
+    "sourceUrl": "https://lnkd.in/p/gXrvRHKc",
+    "extractor": { "name": "linkedin", "version": 1 },
+    "data": { "sources": { "metadata": { "og:title": "Example post" }, "structured": [{ "@type": "SocialMediaPosting", "headline": "Example post" }] } }
+  },
+  {
+    "platform": "threads",
+    "sourceUrl": "https://www.threads.com/share/H2PDkq7BZ/",
+    "extractor": { "name": "threads", "version": 1 },
+    "data": { "sources": [{ "source": "public_page", "post": { "code": "H2PDkq7BZ", "caption": { "text": "Example thread" } } }] }
+  },
+  {
+    "platform": "twitter",
+    "sourceUrl": "https://x.com/BarackObama/status/2086830104500474343",
+    "extractor": { "version": "twitter-v1" },
+    "data": { "sources": { "publicSyndication": { "id_str": "2086830104500474343", "text": "Example post" } } }
+  }
+]
