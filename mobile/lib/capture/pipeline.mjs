@@ -29,6 +29,7 @@ import {
   identifyTwitterUrl,
 } from './twitter/index.mjs';
 import { canonicalPayloadFromExtraction } from '../saved-item.mjs';
+import { enqueueVideoTranscription } from '../video-transcription-state.mjs';
 
 const adapters = [
   {
@@ -270,7 +271,10 @@ export async function runCaptureEnrichment(item, updateItem, options = {}) {
           result.identity?.objectId ||
           runningItem.platformItemId,
         processStatus: partial ? 'partial' : 'complete',
-        payload: canonicalPayloadFromExtraction(result, runningItem.payload),
+        payload: enqueueVideoTranscription(
+          canonicalPayloadFromExtraction(result, runningItem.payload),
+          result.identity?.platform || runningItem.platform,
+        ),
         _capture: {
           ...runningItem._capture,
           state: partial ? 'partial' : 'complete',
@@ -390,4 +394,13 @@ export function retryCapturePayload(payload) {
       },
     },
   };
+}
+
+export async function refreshCaptureMedia(item) {
+  const adapter = adapters.find(
+    (candidate) => candidate.platform === item.platform,
+  );
+  if (!adapter) return [];
+  const result = await adapter.enrich(item.sourceUrl);
+  return canonicalPayloadFromExtraction(result, item.payload).media || [];
 }
