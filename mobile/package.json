@@ -15,6 +15,7 @@
     "expo-haptics": "~57.0.3",
     "expo-image-picker": "~57.0.17",
     "expo-linking": "~57.0.10",
+    "expo-media-library": "~57.0.5",
     "expo-network": "~57.0.2",
     "expo-secure-store": "~57.0.4",
     "expo-sharing": "~57.0.19",

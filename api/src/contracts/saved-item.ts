@@ -62,6 +62,8 @@ const mediaSchema = z.object({
   transcript: transcriptSchema.optional(),
 }).strict();
 
+const annotationImageSchema = mediaSchema.extend({ type: z.literal('image') });
+
 const commentSchema = z.object({
   id: nullableString(),
   parentId: nullableString(),
@@ -97,6 +99,7 @@ export const payloadSchema = z.object({
     capturedAt: isoDate,
   }).strict().optional(),
   media: z.array(mediaSchema).max(MAX_MEDIA_ITEMS).optional(),
+  annotationMedia: z.array(annotationImageSchema).max(MAX_MEDIA_ITEMS).optional(),
   transcript: videoTranscript.optional(),
   jobs: z.object({ transcription: z.object({
     state: videoJobState,
@@ -143,6 +146,7 @@ export const payloadSchema = z.object({
 }).strict().superRefine((payload, context) => {
   const allMedia = [
     ...(payload.media ?? []),
+    ...(payload.annotationMedia ?? []),
     ...(payload.comments?.items ?? []).flatMap((comment) => comment.media ?? []),
     ...(payload.articles ?? []).flatMap((article) => article.media ?? []),
   ];

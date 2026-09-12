@@ -22,6 +22,7 @@ import {
   useSpeechRecognitionEvent,
 } from 'expo-speech-recognition';
 import { useIncomingShare } from 'expo-sharing';
+import NoteDetailScreen from './components/NoteDetailScreen';
 import {
   KeyboardAwareScrollView,
   KeyboardProvider,
@@ -306,43 +307,6 @@ function captureByline(item) {
         `${engagement[key]} ${label}${engagement[key] === 1 ? '' : 's'}`,
     );
   return [author, ...counts].filter(Boolean).join(' · ');
-}
-
-function mediaDescription(entry) {
-  const type =
-    entry.type === 'audio'
-      ? 'Audio'
-      : entry.type === 'video'
-        ? 'Video'
-        : entry.type === 'gif'
-          ? 'GIF'
-          : 'Image';
-  const duration = Number(entry.durationSeconds);
-  const minutes = Math.floor(duration / 60);
-  const seconds = String(Math.floor(duration % 60)).padStart(2, '0');
-  const length =
-    Number.isFinite(duration) && duration > 0
-      ? minutes >= 60
-        ? `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${seconds}`
-        : `${minutes}:${seconds}`
-      : null;
-  return [type, length, entry.altText].filter(Boolean).join(' · ');
-}
-
-function captureUrl(payload, item) {
-  const value =
-    payload?.resolved_url ||
-    payload?.capture?.submitted_url ||
-    payload?.submitted_url ||
-    item?.canonicalUrl ||
-    item?.sourceUrl;
-
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) ? url.toString() : null;
-  } catch {
-    return null;
-  }
 }
 
 function NativePage({ children, onBack }) {
@@ -671,677 +635,6 @@ function SettingsScreen({ initialConfig, onClose, onSaved }) {
   );
 }
 
-function CapturedContext({ item, onRetryTranscript }) {
-  const payload = item.payload || {};
-
-  const media = payload.media || [];
-  const transcripts = media
-    .map((entry, index) => ({ transcript: entry.transcript, index }))
-    .filter(({ transcript }) => transcript?.text);
-  const comments = payload.comments?.items || [];
-  const links = payload.links || [];
-  const articles = payload.articles || [];
-  const engagement = Object.entries(payload.engagement || {})
-    .filter(([key, value]) => key !== 'capturedAt' && value != null)
-    .map(
-      ([key, value]) =>
-        `${key[0].toUpperCase()}${key.slice(1)}: ${value.toLocaleString()}`,
-    );
-  const followers = payload.author?.followers;
-  const videoTranscript = payload.transcript;
-  const commentDepths = new Map();
-
-  if (
-    media.length === 0 &&
-    transcripts.length === 0 &&
-    !payload.comments &&
-    links.length === 0 &&
-    articles.length === 0 &&
-    engagement.length === 0 &&
-    followers == null &&
-    !videoTranscript
-  ) {
-    return null;
-  }
-
-  return (
-    <View style={styles.contextArea}>
-      {(engagement.length > 0 || followers != null) && (
-        <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Engagement</Text>
-          {engagement.map((stat) => (
-            <Text key={stat} style={styles.contextText}>
-              {stat}
-            </Text>
-          ))}
-          {followers != null && (
-            <Text style={styles.contextText}>
-              Author followers: {followers.toLocaleString()}
-            </Text>
-          )}
-        </View>
-      )}
-      {media.length > 0 && (
-        <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Media</Text>
-          {media.map((entry, index) => (
-            <View
-              key={`${entry.id || entry.sourceUrl}-${index}`}
-              style={styles.mediaItem}
-            >
-              {(entry.type === 'video' || entry.type === 'gif'
-                ? entry.thumbnailStoragePath || entry.thumbnailSourceUrl
-                : entry.type === 'audio'
-                  ? null
-                  : entry.storagePath || entry.sourceUrl) && (
-                <MediaImage
-                  accessibilityLabel={entry.altText || `Media ${index + 1}`}
-                  storagePath={
-                    entry.type === 'video' || entry.type === 'gif'
-                      ? entry.thumbnailStoragePath
-                      : entry.storagePath
-                  }
-                  sourceUrl={
-                    entry.type === 'video' || entry.type === 'gif'
-                      ? entry.thumbnailSourceUrl
-                      : entry.sourceUrl
-                  }
-                  uri={
-                    item.platform === 'substack' && Platform.OS === 'web'
-                      ? entry.type === 'video' || entry.type === 'gif'
-                        ? entry.thumbnailSourceUrl
-                        : entry.sourceUrl
-                      : null
-                  }
-                  style={styles.contextImage}
-                />
-              )}
-              <Text style={styles.contextMeta}>{mediaDescription(entry)}</Text>
-            </View>
-          ))}
-        </View>
-      )}
-
-      {transcripts.map(({ transcript, index }) => (
-        <View key={`transcript-${index}`} style={styles.contextSection}>
-          <Text style={styles.contextLabel}>
-            {media[index].type === 'video'
-              ? `Video ${index + 1} transcript`
-              : 'Transcript'}
-          </Text>
-          <Text selectable style={styles.contextText}>
-            {transcript.text}
-          </Text>
-        </View>
-      ))}
-
-      {videoTranscript &&
-        !['not_applicable', 'complete'].includes(videoTranscript.state) && (
-          <View style={styles.contextSection}>
-            <Text style={styles.contextLabel}>Video transcript</Text>
-            {videoTranscript.state === 'pending' && (
-              <Text style={styles.contextText}>
-                Waiting to transcribe video
-              </Text>
-            )}
-            {videoTranscript.state === 'running' && (
-              <Text style={styles.contextText}>
-                Transcribing video{' '}
-                {Math.max(
-                  1,
-                  (videoTranscript.items?.findIndex(
-                    (part) => part.state === 'running',
-                  ) ?? 0) + 1,
-                )}{' '}
-                of {videoTranscript.items?.length || 1}
-              </Text>
-            )}
-            {videoTranscript.state === 'unavailable' && (
-              <Text style={styles.contextText}>
-                This platform did not provide downloadable video
-              </Text>
-            )}
-            {['failed', 'partial'].includes(videoTranscript.state) && (
-              <Text style={styles.contextText}>
-                {videoTranscript.state === 'partial'
-                  ? 'Some videos could not be transcribed.'
-                  : videoTranscript.items?.find((part) => part.error)?.error
-                      ?.message || 'Video transcription failed.'}
-              </Text>
-            )}
-            {['failed', 'partial', 'unavailable'].includes(
-              videoTranscript.state,
-            ) && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={onRetryTranscript}
-                style={styles.retryButton}
-              >
-                <Text style={styles.retryButtonText}>
-                  {videoTranscript.state === 'partial'
-                    ? `Retry ${videoTranscript.items.filter((part) => part.state === 'failed').length} failed video`
-                    : 'Try again'}
-                </Text>
-              </Pressable>
-            )}
-          </View>
-        )}
-
-      {payload.comments && (
-        <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>
-            Comments ({payload.comments.capturedCount} captured
-            {payload.comments?.reportedCount != null
-              ? ` of ${payload.comments.reportedCount} reported`
-              : ''}
-            ){payload.comments.truncated ? ' · Partial' : ''}
-          </Text>
-          {comments.map((comment, index) => {
-            const depth = comment.parentId
-              ? Math.min(3, (commentDepths.get(comment.parentId) || 0) + 1)
-              : 0;
-            if (comment.id) commentDepths.set(comment.id, depth);
-            return (
-              <View
-                key={`${comment.id || 'comment'}-${index}`}
-                style={{ marginLeft: depth * 12 }}
-              >
-                {(comment.author?.name || comment.likes != null) && (
-                  <Text style={styles.contextLabel}>
-                    {[
-                      comment.author?.name,
-                      comment.likes != null ? `${comment.likes} likes` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                )}
-                <Text selectable style={styles.relationText}>
-                  {comment.text || ''}
-                </Text>
-                {(comment.media || [])
-                  .filter((entry) => entry.type === 'image')
-                  .map((entry, mediaIndex) => (
-                    <Image
-                      key={`${entry.id}-${mediaIndex}`}
-                      accessibilityLabel={
-                        entry.altText || `Comment image ${mediaIndex + 1}`
-                      }
-                      resizeMode="contain"
-                      source={authenticatedFileSource(
-                        entry.storagePath,
-                        entry.sourceUrl,
-                      )}
-                      style={styles.contextImage}
-                    />
-                  ))}
-              </View>
-            );
-          })}
-        </View>
-      )}
-      {articles.map((article) => (
-        <View key={article.url} style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Article</Text>
-          {article.title && (
-            <Text selectable style={styles.relationText}>
-              {article.title}
-            </Text>
-          )}
-          {article.text && (
-            <Text selectable style={styles.contextText}>
-              {article.text}
-            </Text>
-          )}
-          {(article.media || [])
-            .filter((entry) => entry.type === 'image')
-            .map((entry, index) => (
-              <Image
-                key={`${entry.id}-${index}`}
-                accessibilityLabel={
-                  entry.altText || `Article image ${index + 1}`
-                }
-                resizeMode="contain"
-                source={authenticatedFileSource(
-                  entry.storagePath,
-                  entry.sourceUrl,
-                )}
-                style={styles.contextImage}
-              />
-            ))}
-          <Pressable
-            onPress={() =>
-              Linking.openURL(article.url).catch(() =>
-                Alert.alert(
-                  'Could not open article',
-                  'This article could not be opened.',
-                ),
-              )
-            }
-          >
-            <Text style={styles.relationText}>Open article</Text>
-          </Pressable>
-        </View>
-      ))}
-      {links.length > 0 && (
-        <View style={styles.contextSection}>
-          <Text style={styles.contextLabel}>Links</Text>
-          {links.map((link, index) => (
-            <Text
-              key={`${link.url}-${index}`}
-              selectable
-              style={styles.relationText}
-            >
-              {link.title || link.description || link.url}
-            </Text>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
-
-function DetailScreen({
-  item,
-  onBack,
-  onDelete,
-  onEdit,
-  onEditComment,
-  onRetry,
-  onRetryTranscript,
-  onUpdate,
-}) {
-  const [addingTag, setAddingTag] = useState(false);
-  const [tagText, setTagText] = useState('');
-  const [savingTag, setSavingTag] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
-  const tags = item.tags || [];
-  const { body, isCapture, source, title } = notePresentation(item);
-  const comment = item.annotation?.trim() || '';
-  const url = isCapture
-    ? item.sourceUrl || captureUrl(item.payload, item)
-    : null;
-  const sourceDescription = isCapture
-    ? item.payload?.content?.description
-    : null;
-  const publishedAt = isCapture ? item.payload?.content?.createdAt : null;
-
-  const saveTags = async (nextTags) => {
-    setSavingTag(true);
-    try {
-      const updatedItem = await updateSavedItem(item, { tags: nextTags });
-      onUpdate(updatedItem);
-      selectionHaptic();
-      return true;
-    } catch (saveError) {
-      Alert.alert('Could not update tags', saveError.message);
-      return false;
-    } finally {
-      setSavingTag(false);
-    }
-  };
-
-  const addTag = async () => {
-    const tag = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
-    if (!tag || savingTag) {
-      return;
-    }
-
-    if (
-      tags.some((currentTag) => currentTag.toLowerCase() === tag.toLowerCase())
-    ) {
-      setTagText('');
-      setAddingTag(false);
-      return;
-    }
-
-    if (await saveTags([...tags, tag])) {
-      setTagText('');
-      setAddingTag(false);
-    }
-  };
-
-  const removeTag = async (tag) => {
-    if (savingTag) {
-      return;
-    }
-    await saveTags(tags.filter((currentTag) => currentTag !== tag));
-  };
-
-  const openOriginal = async () => {
-    try {
-      await Linking.openURL(url);
-    } catch {
-      Alert.alert(
-        'Could not open link',
-        'This saved link could not be opened.',
-      );
-    }
-  };
-
-  const copyOriginal = async () => {
-    try {
-      await Clipboard.setStringAsync(url);
-      setLinkCopied(true);
-      successHaptic();
-      setTimeout(() => setLinkCopied(false), 1600);
-    } catch {
-      Alert.alert(
-        'Could not copy link',
-        'This saved link could not be copied.',
-      );
-    }
-  };
-
-  const confirmDelete = () => {
-    Alert.alert(
-      `Delete ${isCapture ? 'link' : 'note'}?`,
-      `This ${isCapture ? 'link' : 'note'} will be permanently deleted.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteSavedItem(item);
-              successHaptic();
-              onDelete(item._localId);
-            } catch (deleteError) {
-              Alert.alert('Could not delete', deleteError.message);
-            }
-          },
-        },
-      ],
-    );
-  };
-
-  return (
-    <SafeAreaView
-      style={styles.screen}
-      edges={['top', 'right', 'bottom', 'left']}
-    >
-      <View style={styles.detailHeader}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Back to saved items"
-          hitSlop={10}
-          onPress={onBack}
-          style={({ pressed }) => [
-            styles.detailIconButton,
-            pressed && styles.buttonPressed,
-          ]}
-        >
-          <Ionicons color="#333330" name="chevron-back" size={24} />
-        </Pressable>
-        <Text style={styles.detailTitle}>{isCapture ? 'Link' : 'Note'}</Text>
-        <View style={styles.detailActions}>
-          {!isCapture && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Edit note"
-              hitSlop={8}
-              onPress={onEdit}
-              style={({ pressed }) => [
-                styles.detailIconButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Ionicons color="#1d1d1f" name="pencil-outline" size={20} />
-            </Pressable>
-          )}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isCapture ? 'Delete link' : 'Delete note'}
-            hitSlop={8}
-            onPress={confirmDelete}
-            style={({ pressed }) => [
-              styles.detailIconButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Ionicons color="#a63d36" name="trash-outline" size={21} />
-          </Pressable>
-        </View>
-      </View>
-
-      <View style={styles.tagArea}>
-        <ScrollView
-          horizontal
-          keyboardShouldPersistTaps="handled"
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tagRow}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add tag"
-            disabled={savingTag}
-            onPress={() => setAddingTag(true)}
-            style={({ pressed }) => [
-              styles.addTagButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Ionicons color="#52524f" name="add" size={18} />
-          </Pressable>
-          {tags.map((tag) => (
-            <Pressable
-              key={tag}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${tag} tag`}
-              disabled={savingTag}
-              onPress={() => removeTag(tag)}
-              style={({ pressed }) => [
-                styles.tagChip,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text numberOfLines={1} style={styles.tagChipText}>
-                #{tag}
-              </Text>
-              <Ionicons color="#777773" name="close" size={14} />
-            </Pressable>
-          ))}
-        </ScrollView>
-
-        {addingTag && (
-          <View style={styles.tagInputRow}>
-            <TextInput
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoFocus
-              maxLength={32}
-              onChangeText={setTagText}
-              onSubmitEditing={addTag}
-              placeholder="Tag name"
-              placeholderTextColor="#a3a3a0"
-              returnKeyType="done"
-              style={styles.tagInput}
-              value={tagText}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Cancel adding tag"
-              hitSlop={8}
-              onPress={() => {
-                setAddingTag(false);
-                setTagText('');
-              }}
-              style={({ pressed }) => [
-                styles.smallIconButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Ionicons color="#777773" name="close" size={19} />
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Save tag"
-              disabled={!tagText.trim() || savingTag}
-              hitSlop={8}
-              onPress={addTag}
-              style={({ pressed }) => [
-                styles.smallIconButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Ionicons
-                color={!tagText.trim() || savingTag ? '#b5b5b1' : '#333330'}
-                name="checkmark"
-                size={20}
-              />
-            </Pressable>
-          </View>
-        )}
-      </View>
-
-      <KeyboardAwareScrollView
-        bottomOffset={24}
-        contentContainerStyle={styles.detailContent}
-        keyboardDismissMode="interactive"
-        keyboardShouldPersistTaps="handled"
-      >
-        {url && (
-          <View style={styles.externalActions}>
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel="Open original link"
-              onPress={openOriginal}
-              style={({ pressed }) => [
-                styles.openLinkButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Ionicons color="#ffffff" name="open-outline" size={17} />
-              <Text style={styles.openLinkButtonText}>Open original</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={linkCopied ? 'Link copied' : 'Copy link'}
-              onPress={copyOriginal}
-              style={({ pressed }) => [
-                styles.copyLinkButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Ionicons
-                color="#52524f"
-                name={linkCopied ? 'checkmark' : 'copy-outline'}
-                size={18}
-              />
-              <Text style={styles.copyLinkButtonText}>
-                {linkCopied ? 'Copied' : 'Copy'}
-              </Text>
-            </Pressable>
-          </View>
-        )}
-        {source && <Text style={styles.detailSource}>{source}</Text>}
-        {item.payload?.author?.name && (
-          <Text style={styles.detailSource}>By {item.payload.author.name}</Text>
-        )}
-        {item.payload?.engagement?.score != null && (
-          <Text style={styles.detailSource}>
-            Score {item.payload.engagement.score}
-          </Text>
-        )}
-        {title !== body && <Text style={styles.detailHeadline}>{title}</Text>}
-        {captureByline(item) ? (
-          <Text style={styles.detailByline}>{captureByline(item)}</Text>
-        ) : null}
-        {publishedAt ? (
-          <Text style={styles.detailPublished}>
-            Published {formatNoteDate(publishedAt)}
-          </Text>
-        ) : null}
-        {sourceDescription &&
-        sourceDescription !== body &&
-        !body.startsWith(sourceDescription) ? (
-          <Text style={styles.detailDescription}>{sourceDescription}</Text>
-        ) : null}
-        {body ? (
-          <Text selectable style={styles.detailText}>
-            {body}
-          </Text>
-        ) : null}
-        {item.platform === 'reddit' && item.processStatus === 'processing' && (
-          <Text style={styles.syncErrorText}>
-            Reddit limits public feed requests. When you save several links,
-            capture can take a few minutes; this note will update automatically.
-          </Text>
-        )}
-        {item.itemType === 'link' &&
-          item.payload?.content?.text &&
-          item.payload.content.text !== body && (
-            <Text selectable style={styles.detailText}>
-              {item.payload.content.text}
-            </Text>
-          )}
-        {item.payload?.processing?.issues?.map((issue, index) => (
-          <Text key={`${issue.code}-${index}`} style={styles.syncErrorText}>
-            {issue.message}
-          </Text>
-        ))}
-        {['failed', 'partial'].includes(item.processStatus) &&
-          item.payload?.processing?.issues?.some(
-            (issue) => issue.retryable,
-          ) && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onRetry}
-              style={({ pressed }) => [
-                styles.retryButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text style={styles.retryButtonText}>
-                {item.processStatus === 'partial'
-                  ? 'Retry missing context'
-                  : 'Retry captured context'}
-              </Text>
-            </Pressable>
-          )}
-        <CapturedContext item={item} onRetryTranscript={onRetryTranscript} />
-        {isCapture && (
-          <View style={styles.commentSection}>
-            <View style={styles.commentHeader}>
-              <Text style={styles.contextLabel}>Your comment</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={comment ? 'Edit comment' : 'Add comment'}
-                hitSlop={10}
-                onPress={onEditComment}
-                style={({ pressed }) => [
-                  styles.commentAction,
-                  pressed && styles.buttonPressed,
-                ]}
-              >
-                <Ionicons
-                  color="#555552"
-                  name={comment ? 'pencil-outline' : 'add'}
-                  size={17}
-                />
-              </Pressable>
-            </View>
-            {comment ? (
-              <Text selectable style={styles.commentText}>
-                {comment}
-              </Text>
-            ) : null}
-          </View>
-        )}
-        {item._syncError && (
-          <Text selectable style={styles.syncErrorText}>
-            Cloud sync failed: {item._syncError}
-          </Text>
-        )}
-        <Text style={styles.detailDate}>
-          Updated {formatNoteDate(item.updatedAt || item.createdAt)}
-        </Text>
-      </KeyboardAwareScrollView>
-    </SafeAreaView>
-  );
-}
-
 const EditorScreen = forwardRef(function EditorScreen(
   { item, mode = 'note', onClose, onSaved },
   ref,
@@ -1352,7 +645,9 @@ const EditorScreen = forwardRef(function EditorScreen(
   const [tags, setTags] = useState([]);
   const [addingTag, setAddingTag] = useState(false);
   const [tagText, setTagText] = useState('');
-  const initialImages = item?.payload?.media || [];
+  const initialImages = isComment
+    ? item?.payload?.annotationMedia || []
+    : item?.payload?.media || [];
   const [images, setImages] = useState(initialImages);
   const [selection, setSelection] = useState({
     start: initialText.length,
@@ -1764,7 +1059,7 @@ const EditorScreen = forwardRef(function EditorScreen(
   };
 
   const save = async () => {
-    if ((!text.trim() && !images.length) || saving) {
+    if ((!text.trim() && !images.length && !(item && isComment)) || saving) {
       return;
     }
 
@@ -1795,7 +1090,9 @@ const EditorScreen = forwardRef(function EditorScreen(
       const savedItem = item
         ? await updateSavedItem(item, {
             annotation: text,
-            ...(!isComment ? { payload: { ...item.payload, media } } : {}),
+            payload: isComment
+              ? { ...item.payload, annotationMedia: media }
+              : { ...item.payload, media },
           })
         : manualCapture
           ? await createSavedPayload(manualCapture, undefined, savedTags)
@@ -1844,7 +1141,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           <Pressable
             accessibilityRole="button"
             disabled={
-              (!text.trim() && !images.length) ||
+              (!text.trim() && !images.length && !(item && isComment)) ||
               saving ||
               recordingStatus !== 'idle'
             }
@@ -1858,7 +1155,7 @@ const EditorScreen = forwardRef(function EditorScreen(
             <Text
               style={[
                 styles.saveText,
-                ((!text.trim() && !images.length) ||
+                ((!text.trim() && !images.length && !(item && isComment)) ||
                   saving ||
                   recordingStatus !== 'idle') &&
                   styles.disabledText,
@@ -1984,7 +1281,7 @@ const EditorScreen = forwardRef(function EditorScreen(
           }
           style={[styles.input, styles.inputDockPadding]}
         />
-        {!isComment && images.length > 0 && (
+        {images.length > 0 && (
           <ScrollView
             horizontal
             keyboardShouldPersistTaps="handled"
@@ -2079,9 +1376,7 @@ const EditorScreen = forwardRef(function EditorScreen(
               <EditorToolbar
                 recordingDisabled={false}
                 onInsertTab={insertTab}
-                onPickImage={
-                  isComment || images.length >= MAX_MEDIA ? null : pickImages
-                }
+                onPickImage={images.length >= MAX_MEDIA ? null : pickImages}
                 onRecord={chooseRecordingMode}
               />
             </View>
@@ -2441,15 +1736,11 @@ export default function App() {
         {selectedItem ? (
           <NativePage onBack={closeItem}>
             {(close) => (
-              <DetailScreen
+              <NoteDetailScreen
                 item={selectedItem}
                 onBack={close}
                 onDelete={deleteItem}
                 onEdit={() => {
-                  impactHaptic();
-                  setScreen('editor');
-                }}
-                onEditComment={() => {
                   impactHaptic();
                   setScreen('editor');
                 }}
@@ -2480,13 +1771,13 @@ export default function App() {
           <EditorScreen
             ref={editorRef}
             key={`${selectedItem?._localId || 'new'}:${
-              selectedItem?.payload?.kind === 'share_capture'
+              selectedItem && selectedItem.itemType !== 'note'
                 ? 'comment'
                 : 'note'
             }`}
             item={selectedItem}
             mode={
-              selectedItem?.payload?.kind === 'share_capture'
+              selectedItem && selectedItem.itemType !== 'note'
                 ? 'comment'
                 : 'note'
             }
@@ -2779,124 +2070,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  detailContent: {
-    flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: 28,
-    paddingBottom: 44,
-  },
-  externalActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 24,
-  },
-  openLinkButton: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    borderRadius: 10,
-    backgroundColor: '#1d1d1f',
-    paddingHorizontal: 13,
-  },
-  openLinkButtonText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  copyLinkButton: {
-    minHeight: 40,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
-    paddingHorizontal: 12,
-  },
-  copyLinkButtonText: {
-    color: '#52524f',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  detailSource: {
-    color: '#777773',
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    marginBottom: 8,
-    textTransform: 'uppercase',
-  },
-  detailHeadline: {
-    color: '#1d1d1f',
-    fontSize: 26,
-    fontWeight: '700',
-    letterSpacing: -0.6,
-    lineHeight: 32,
-    marginBottom: 16,
-  },
-  detailByline: {
-    color: '#686865',
-    fontSize: 13,
-    lineHeight: 19,
-    marginBottom: 16,
-  },
-  detailPublished: {
-    color: '#8a8a86',
-    fontSize: 12,
-    marginBottom: 14,
-  },
-  detailDescription: {
-    color: '#52524f',
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 18,
-  },
-  detailText: {
-    color: '#2c2c2e',
-    fontSize: 17,
-    lineHeight: 27,
-  },
-  detailDate: {
-    color: '#8a8a86',
-    fontSize: 12,
-    marginTop: 28,
-  },
-  retryButton: {
-    alignSelf: 'flex-start',
-    borderRadius: 8,
-    backgroundColor: '#171717',
-    marginTop: 18,
-    paddingHorizontal: 13,
-    paddingVertical: 9,
-  },
-  retryButtonText: {
-    color: '#ffffff',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  contextArea: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d6d6d2',
-    marginTop: 28,
-    paddingTop: 4,
-  },
-  contextHeading: {
-    color: '#171717',
-    fontSize: 20,
-    fontWeight: '700',
-  },
-  contextMeta: {
-    color: '#656560',
-    fontSize: 13,
-    lineHeight: 19,
-    marginTop: 7,
-  },
-  contextSection: {
-    marginTop: 24,
-  },
   contextLabel: {
     color: '#52524f',
     fontSize: 12,
@@ -2904,76 +2077,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
     marginBottom: 10,
     textTransform: 'uppercase',
-  },
-  contextText: {
-    color: '#262626',
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  contextCode: {
-    borderRadius: 8,
-    backgroundColor: '#eeeeeb',
-    color: '#333330',
-    fontFamily: Platform.select({ ios: 'Menlo', default: 'monospace' }),
-    fontSize: 11,
-    lineHeight: 16,
-    padding: 12,
-  },
-  mediaItem: {
-    marginBottom: 16,
-  },
-  contextImage: {
-    width: '100%',
-    height: 240,
-    borderRadius: 14,
-    backgroundColor: '#eeeeeb',
-  },
-  relationText: {
-    borderLeftWidth: 2,
-    borderLeftColor: '#d1d1cd',
-    color: '#3a3a38',
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 16,
-    paddingLeft: 14,
-  },
-  commentSection: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#d6d6d2',
-    marginTop: 30,
-    paddingTop: 18,
-  },
-  commentHeader: {
-    minHeight: 32,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  commentAction: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 16,
-    backgroundColor: '#e8e8e5',
-  },
-  commentText: {
-    color: '#3a3a38',
-    fontSize: 16,
-    lineHeight: 24,
-    marginTop: 5,
-  },
-  contextUrl: {
-    color: '#656560',
-    fontSize: 11,
-    lineHeight: 16,
-    marginTop: 6,
-  },
-  syncErrorText: {
-    color: '#a63d36',
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 18,
   },
   editor: {
     flex: 1,

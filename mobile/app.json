@@ -34,6 +34,14 @@
         }
       ],
       [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to select photos for notes.",
+          "savePhotosPermission": "Allow $(PRODUCT_NAME) to save images from notes to Photos.",
+          "granularPermissions": ["photo"]
+        }
+      ],
+      [
         "expo-audio",
         {
           "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription.",

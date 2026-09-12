@@ -8,6 +8,7 @@ import {
   normalizeSavedItem,
   validateSavedItem,
   writableSavedItem,
+  writableSavedItemUpdate,
 } from './saved-item.mjs';
 import { rawExtractionFromResult } from './capture/raw-extraction.mjs';
 
@@ -70,6 +71,78 @@ test('successful retry clears previous extraction failures', () => {
   );
   assert.equal(payload.processing.attempts, 2);
   assert.deepEqual(payload.processing.issues, []);
+});
+
+test('recapture preserves personal images separately from source media', () => {
+  const ownImage = {
+    id: 'own-1',
+    type: 'image',
+    storagePath: 'sha256/aa/own.jpg',
+    position: 0,
+  };
+  const payload = canonicalPayloadFromExtraction(
+    {
+      content: { body: 'Fresh post' },
+      media: [{ kind: 'image', remoteUrl: 'https://example.com/post.jpg' }],
+    },
+    { annotationMedia: [ownImage] },
+  );
+  assert.deepEqual(payload.annotationMedia, [ownImage]);
+  assert.equal(payload.media[0].sourceUrl, 'https://example.com/post.jpg');
+});
+
+test('link note updates send only personal changes, not stale captured content', () => {
+  const item = normalizeSavedItem({
+    itemType: 'link',
+    sourceUrl: 'https://example.com/story',
+    annotation: 'Old note',
+    tags: ['keep'],
+    processStatus: 'complete',
+    payload: {
+      schemaVersion: 1,
+      content: { title: 'Old captured title' },
+      media: [
+        {
+          id: 'source-image',
+          type: 'image',
+          sourceUrl: 'https://example.com/cover.jpg',
+          position: 0,
+        },
+      ],
+    },
+  });
+  const ownImage = {
+    id: 'own-1',
+    type: 'image',
+    storagePath: 'sha256/aa/own.jpg',
+    position: 0,
+  };
+  assert.deepEqual(
+    writableSavedItemUpdate(item, {
+      annotation: 'Updated note',
+      tags: [],
+      payload: { ...item.payload, annotationMedia: [ownImage] },
+    }),
+    {
+      annotation: 'Updated note',
+      tags: [],
+      payload: { schemaVersion: 1, annotationMedia: [ownImage] },
+    },
+  );
+  assert.deepEqual(writableSavedItemUpdate(item, { annotation: '' }), {
+    annotation: '',
+    tags: ['keep'],
+  });
+  assert.deepEqual(
+    writableSavedItemUpdate(item, {
+      payload: { ...item.payload, annotationMedia: [] },
+    }),
+    {
+      annotation: 'Old note',
+      tags: ['keep'],
+      payload: { schemaVersion: 1, annotationMedia: [] },
+    },
+  );
 });
 
 test('client validation enforces canonical collection limits', () => {

@@ -4,7 +4,7 @@ import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { createApiClient } from './api-client.mjs';
-import { writableSavedItem } from './saved-item.mjs';
+import { writableSavedItem, writableSavedItemUpdate } from './saved-item.mjs';
 
 const API_URL_KEY = 'saved-items.api-url';
 const API_TOKEN_KEY = 'saved-items.api-token';
@@ -107,10 +107,7 @@ export async function createSavedItem(item, idempotencyKey) {
 }
 
 export async function updateSavedItem(item, changes) {
-  const body =
-    item.itemType === 'link'
-      ? { annotation: item.annotation, tags: item.tags }
-      : writableSavedItem({ ...item, ...changes });
+  const body = writableSavedItemUpdate(item, changes);
   const result = await client.request(
     `/v1/saved-items/${encodeURIComponent(item.id)}`,
     {
