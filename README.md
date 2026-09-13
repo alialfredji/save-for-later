@@ -84,6 +84,17 @@ cd ..
 npm run mobile:ios:device
 ```
 
+To install **Later Dev** beside the production app, build with the dev variant:
+
+```bash
+cd mobile
+APP_VARIANT=dev npx expo prebuild --clean --platform ios
+APP_VARIANT=dev npx expo run:ios --device --configuration Release
+```
+
+The default app configuration keeps the production name and bundle ID. Later Dev
+has its own API settings and Keychain entry.
+
 Expo Go cannot load the speech-recognition native module. For later
 JavaScript-only changes, keep the API running and use:
 

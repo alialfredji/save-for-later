@@ -25,7 +25,8 @@ export function CollectionSheet({ title, note, onClose, children }) {
   return (
     <Modal
       visible
-      presentationStyle="fullScreen"
+      allowSwipeDismissal={Platform.OS === 'ios'}
+      presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
       animationType="slide"
       onRequestClose={onClose}
     >

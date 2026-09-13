@@ -843,6 +843,26 @@ function HomeScreen({
                 }}
               />
               <Choice
+                label="Copy item ID"
+                icon={
+                  <Ionicons
+                    name="copy-outline"
+                    size={20}
+                    color={adaptiveColor('#52524f')}
+                  />
+                }
+                onPress={() => {
+                  if (movingItem.id == null) {
+                    showEditorError(
+                      'No item ID yet',
+                      'This item must sync before it gets a database ID.',
+                    );
+                    return;
+                  }
+                  copyAction(String(movingItem.id), 'Item ID copied');
+                }}
+              />
+              <Choice
                 label="Delete"
                 icon={
                   <Ionicons

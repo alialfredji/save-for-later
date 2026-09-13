@@ -1,14 +1,14 @@
 {
   "expo": {
-    "name": "Later Dev",
-    "slug": "save-for-later-dev",
+    "name": "Later.",
+    "slug": "save-for-later",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.alialfredji.saveforlater.dev",
+      "bundleIdentifier": "com.alialfredji.saveforlater",
       "userInterfaceStyle": "automatic",
       "icon": {
         "light": "./assets/icon.png",
@@ -20,7 +20,6 @@
       }
     },
     "android": {
-      "package": "com.alialfredji.saveforlater.dev",
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -69,7 +68,6 @@
         {
           "ios": {
             "enabled": true,
-            "appGroupId": "group.com.alialfredji.saveforlater.dev",
             "activationRule": {
               "supportsAttachmentsWithMaxCount": 10,
               "supportsFileWithMaxCount": 10,

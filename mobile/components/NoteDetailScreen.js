@@ -423,6 +423,17 @@ export default function NoteDetailScreen({
     }
   };
 
+  const copyItemId = () => {
+    if (item.id == null) {
+      showError(
+        'No item ID yet',
+        'This item must sync before it gets a database ID.',
+      );
+      return;
+    }
+    copyText(String(item.id), 'Item ID copied');
+  };
+
   const posterSize = videoPosterSize(
     item,
     Math.min(screenWidth - 40, 720),
@@ -953,20 +964,7 @@ export default function NoteDetailScreen({
         ) : null}
       </ScrollView>
 
-      <View style={[styles.dock, screenWidth < 360 && styles.compactDock]}>
-        {model.sourceUrl ? (
-          <Pressable
-            accessibilityLabel="Open original"
-            accessibilityRole="link"
-            onPress={() => openUrl(model.sourceUrl)}
-            style={({ pressed }) => [
-              styles.dockIcon,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons color={COLORS.text} name="open-outline" size={21} />
-          </Pressable>
-        ) : null}
+      <View style={[styles.dock, screenWidth < 420 && styles.compactDock]}>
         <Pressable
           accessibilityLabel={model.isPersonal ? 'Edit note' : 'Add to notes'}
           accessibilityRole="button"
@@ -989,6 +987,19 @@ export default function NoteDetailScreen({
             {model.isPersonal ? 'Edit note' : 'Add note'}
           </Text>
         </Pressable>
+        {model.sourceUrl && screenWidth >= 360 ? (
+          <Pressable
+            accessibilityLabel="Open original"
+            accessibilityRole="link"
+            onPress={() => openUrl(model.sourceUrl)}
+            style={({ pressed }) => [
+              styles.dockIcon,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons color={COLORS.text} name="open-outline" size={21} />
+          </Pressable>
+        ) : null}
         {model.sourceUrl ? (
           <Pressable
             accessibilityLabel="Copy link"
@@ -1013,6 +1024,14 @@ export default function NoteDetailScreen({
             name="document-text-outline"
             size={21}
           />
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Copy item ID"
+          accessibilityRole="button"
+          onPress={copyItemId}
+          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
+        >
+          <Ionicons color={COLORS.text} name="copy-outline" size={21} />
         </Pressable>
         <Pressable
           accessibilityLabel={
