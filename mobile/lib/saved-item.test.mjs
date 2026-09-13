@@ -75,6 +75,38 @@ test('older cached items gain a list and writes retain explicit list membership'
   assert.equal(item.listId, '2');
 });
 
+test('social text edits omit empty annotation media without losing captured content', () => {
+  const item = normalizeSavedItem({
+    itemType: 'social',
+    platform: 'instagram',
+    sourceUrl: 'https://www.instagram.com/p/example/',
+    processStatus: 'complete',
+    payload: { schemaVersion: 1, content: { text: 'Original post' } },
+  });
+  const textOnly = writableSavedItemUpdate(item, {
+    annotation: 'My note',
+    payload: { ...item.payload, annotationMedia: [] },
+  });
+  assert.equal(textOnly.annotation, 'My note');
+  assert.deepEqual(textOnly.payload, item.payload);
+
+  const ownImage = {
+    id: 'own-1',
+    type: 'image',
+    storagePath: 'own/1.jpg',
+    position: 0,
+  };
+  const withImage = writableSavedItemUpdate(item, {
+    payload: { ...item.payload, annotationMedia: [ownImage] },
+  });
+  assert.deepEqual(withImage.payload.annotationMedia, [ownImage]);
+  const cleared = writableSavedItemUpdate(
+    { ...item, payload: withImage.payload },
+    { payload: { ...item.payload, annotationMedia: [] } },
+  );
+  assert.deepEqual(cleared.payload.annotationMedia, []);
+});
+
 test('maps provider output to bounded canonical payload', () => {
   const payload = canonicalPayloadFromExtraction({
     capturedAt: '2026-09-11T12:00:00Z',

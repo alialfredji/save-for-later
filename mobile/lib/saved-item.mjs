@@ -455,8 +455,18 @@ export function writableSavedItem(item) {
 }
 
 export function writableSavedItemUpdate(item, changes) {
-  if (item.itemType !== 'link')
-    return writableSavedItem({ ...item, ...changes });
+  if (item.itemType !== 'link') {
+    const body = writableSavedItem({ ...item, ...changes });
+    if (
+      item.itemType === 'social' &&
+      !body.payload.annotationMedia?.length &&
+      !item.payload?.annotationMedia?.length
+    ) {
+      const { annotationMedia, ...payload } = body.payload;
+      return { ...body, payload };
+    }
+    return body;
+  }
   const normalized = normalizeSavedItem({ ...item, ...changes });
   const issues = validateSavedItem(normalized);
   if (issues.length)

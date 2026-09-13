@@ -255,6 +255,34 @@ integration('persists personal images without replacing captured link media', as
   assert.deepEqual(item.payload.annotationMedia, [ownMedia]);
 });
 
+integration('syncs social text notes and their optional images', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  const created = await app.inject({ method: 'POST', url: '/v1/saved-items',
+    headers: { ...headers, 'idempotency-key': 'social-annotation-images-1' }, payload: {
+    itemType: 'social', platform: 'instagram', sourceUrl: 'https://www.instagram.com/p/note-test/',
+    processStatus: 'complete', payload: { schemaVersion: 1, content: { text: 'Post text' } },
+  } });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  const textOnly = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers,
+    payload: { annotation: 'My text-only note', payload: { schemaVersion: 1, annotationMedia: [] } } });
+  assert.equal(textOnly.statusCode, 200, textOnly.body);
+  assert.equal(textOnly.json().item.annotation, 'My text-only note');
+  assert.equal(textOnly.json().item.payload.content.text, 'Post text');
+
+  const ownImage = { id: 'own-1', type: 'image', storagePath: 'sha256/aa/own.jpg', position: 0 };
+  const withImage = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers,
+    payload: { payload: { schemaVersion: 1, annotationMedia: [ownImage] } } });
+  assert.equal(withImage.statusCode, 200, withImage.body);
+  assert.deepEqual(withImage.json().item.payload.annotationMedia, [ownImage]);
+  assert.equal(withImage.json().item.payload.content.text, 'Post text');
+
+  const cleared = await app.inject({ method: 'PATCH', url: `/v1/saved-items/${id}`, headers,
+    payload: { payload: { schemaVersion: 1, annotationMedia: [] } } });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.deepEqual(cleared.json().item.payload.annotationMedia, []);
+});
+
 integration('stores raw platform JSON separately and keeps retries idempotent', async () => {
   const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'raw-social-1' };
   const sourceUrl = 'https://www.youtube.com/watch?v=2Xiljy4xzbc';
