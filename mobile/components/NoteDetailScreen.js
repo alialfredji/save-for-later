@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FontAwesome6, Ionicons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import {
   ActivityIndicator,
@@ -11,7 +10,6 @@ import {
   Modal,
   PanResponder,
   Platform,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -34,37 +32,34 @@ import { deleteSavedItem, updateSavedItem } from '../lib/local-first';
 import { copyNoteImage, saveNoteImages } from '../lib/note-image-actions';
 import { noteDetailModel, videoPosterSize } from '../lib/note-detail-model.mjs';
 import { noteDetailMarkdown } from '../lib/note-detail-markdown.mjs';
+import { adaptiveColor, useThemedStyles } from '../lib/theme';
+import { SourceIcon } from '../source-icon';
+import { HapticPressable as Pressable } from './HapticPressable';
+import { selectionHaptic as softHaptic, successHaptic } from '../lib/haptics';
 
 const COLORS = {
-  background: '#f7f7f5',
-  paper: '#ffffff',
-  text: '#1d1d1f',
-  secondary: '#555552',
-  muted: '#777773',
-  line: '#e5e5e1',
-  error: '#a63d36',
+  get background() {
+    return adaptiveColor('#f7f7f5');
+  },
+  get paper() {
+    return adaptiveColor('#ffffff');
+  },
+  get text() {
+    return adaptiveColor('#1d1d1f');
+  },
+  get secondary() {
+    return adaptiveColor('#555552');
+  },
+  get muted() {
+    return adaptiveColor('#777773');
+  },
+  get line() {
+    return adaptiveColor('#e5e5e1');
+  },
+  get error() {
+    return adaptiveColor('#a63d36');
+  },
 };
-
-const PLATFORM_ICONS = {
-  instagram: 'instagram',
-  linkedin: 'linkedin',
-  reddit: 'reddit',
-  substack: 'newspaper',
-  threads: 'threads',
-  tiktok: 'tiktok',
-  twitter: 'x-twitter',
-  youtube: 'youtube',
-};
-
-function softHaptic() {
-  Haptics.selectionAsync().catch(() => {});
-}
-
-function successHaptic() {
-  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-    () => {},
-  );
-}
 
 function showError(title, message) {
   if (Platform.OS === 'web') window.alert(`${title}\n${message}`);
@@ -99,6 +94,7 @@ function MediaImage({
   style,
   resizeMode = 'cover',
 }) {
+  const styles = useThemedStyles(baseStyles);
   const [webUri, setWebUri] = useState(null);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -160,9 +156,10 @@ function MediaImage({
 }
 
 function EmptyState({ icon, title, detail }) {
+  const styles = useThemedStyles(baseStyles);
   return (
     <View style={styles.emptyState}>
-      <Ionicons color="#a3a3a0" name={icon} size={31} />
+      <Ionicons color={adaptiveColor('#a3a3a0')} name={icon} size={31} />
       <Text style={styles.emptyTitle}>{title}</Text>
       {detail ? <Text style={styles.emptyDetail}>{detail}</Text> : null}
     </View>
@@ -170,6 +167,7 @@ function EmptyState({ icon, title, detail }) {
 }
 
 function ImageGrid({ entries, onPress }) {
+  const styles = useThemedStyles(baseStyles);
   const { width } = useWindowDimensions();
   const tileWidth = Math.max(110, (Math.min(width, 760) - 50) / 2);
   return (
@@ -199,6 +197,7 @@ function ImageGrid({ entries, onPress }) {
 }
 
 function InfoRow({ label, value, onPress }) {
+  const styles = useThemedStyles(baseStyles);
   if (value === null || value === undefined || value === '') return null;
   return (
     <View style={styles.infoRow}>
@@ -227,6 +226,7 @@ export default function NoteDetailScreen({
   onRetryTranscript,
   onUpdate,
 }) {
+  const styles = useThemedStyles(baseStyles);
   const model = noteDetailModel(item);
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
@@ -378,6 +378,25 @@ export default function NoteDetailScreen({
   };
 
   const confirmDelete = () => {
+    softHaptic();
+    const remove = async () => {
+      try {
+        await deleteSavedItem(item);
+        successHaptic();
+        onDelete(item._localId);
+      } catch (error) {
+        showError('Could not delete', error.message);
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (
+        window.confirm(
+          `Delete ${model.isPersonal ? 'note' : 'saved item'}? This cannot be undone.`,
+        )
+      )
+        remove();
+      return;
+    }
     Alert.alert(
       `Delete ${model.isPersonal ? 'note' : 'saved item'}?`,
       'This cannot be undone.',
@@ -386,43 +405,33 @@ export default function NoteDetailScreen({
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteSavedItem(item);
-              successHaptic();
-              onDelete(item._localId);
-            } catch (error) {
-              showError('Could not delete', error.message);
-            }
-          },
+          onPress: remove,
         },
       ],
     );
   };
 
-  const openMenu = () => {
-    Alert.alert('Saved item', undefined, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Copy as Markdown',
-        onPress: async () => {
-          try {
-            await getApiConfig();
-            await copyText(
-              noteDetailMarkdown(item, { resolveMediaUrl: fileUrl }),
-              'Markdown copied',
-            );
-          } catch {
-            showError('Could not copy', 'Please try again.');
-          }
-        },
-      },
-      {
-        text: model.isPersonal ? 'Delete note' : 'Delete saved item',
-        style: 'destructive',
-        onPress: confirmDelete,
-      },
-    ]);
+  const copyMarkdown = async () => {
+    try {
+      await getApiConfig();
+      await copyText(
+        noteDetailMarkdown(item, { resolveMediaUrl: fileUrl }),
+        'Markdown copied',
+      );
+    } catch {
+      showError('Could not copy', 'Please try again.');
+    }
+  };
+
+  const copyItemId = () => {
+    if (item.id == null) {
+      showError(
+        'No item ID yet',
+        'This item must sync before it gets a database ID.',
+      );
+      return;
+    }
+    copyText(String(item.id), 'Item ID copied');
   };
 
   const posterSize = videoPosterSize(
@@ -464,30 +473,12 @@ export default function NoteDetailScreen({
           <Ionicons color={COLORS.text} name="chevron-back" size={24} />
         </Pressable>
         <View style={styles.headerIdentity}>
-          <FontAwesome6
-            color={COLORS.text}
-            name={
-              model.isPersonal
-                ? 'note-sticky'
-                : item.itemType === 'link'
-                  ? 'link'
-                  : PLATFORM_ICONS[item.platform] || 'link'
-            }
-            size={16}
-          />
+          <SourceIcon itemType={item.itemType} platform={item.platform} />
           <Text numberOfLines={1} style={styles.headerTitle}>
             {model.sourceName}
           </Text>
         </View>
-        <Pressable
-          accessibilityLabel="More options"
-          accessibilityRole="button"
-          hitSlop={8}
-          onPress={openMenu}
-          style={[styles.headerSide, styles.headerRight]}
-        >
-          <Ionicons color={COLORS.text} name="ellipsis-horizontal" size={24} />
-        </Pressable>
+        <View style={styles.headerSide} />
       </View>
 
       <View style={styles.tabLine}>
@@ -661,7 +652,7 @@ export default function NoteDetailScreen({
                   onChangeText={setTagText}
                   onSubmitEditing={addTag}
                   placeholder="Tag name"
-                  placeholderTextColor="#8a8a86"
+                  placeholderTextColor={adaptiveColor('#8a8a86')}
                   returnKeyType="done"
                   style={styles.tagInput}
                   value={tagText}
@@ -973,35 +964,7 @@ export default function NoteDetailScreen({
         ) : null}
       </ScrollView>
 
-      <View style={styles.dock}>
-        {model.sourceUrl ? (
-          <>
-            <Pressable
-              accessibilityLabel="Open original"
-              accessibilityRole="link"
-              onPress={() => openUrl(model.sourceUrl)}
-              style={({ pressed }) => [
-                styles.openButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons color="#ffffff" name="open-outline" size={17} />
-              <Text style={styles.openText}>Open</Text>
-            </Pressable>
-            <Pressable
-              accessibilityLabel="Copy link"
-              accessibilityRole="button"
-              onPress={() => copyText(model.sourceUrl, 'Link copied')}
-              style={({ pressed }) => [
-                styles.copyButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons color={COLORS.text} name="copy-outline" size={19} />
-              <Text style={styles.copyText}>Copy</Text>
-            </Pressable>
-          </>
-        ) : null}
+      <View style={[styles.dock, screenWidth < 420 && styles.compactDock]}>
         <Pressable
           accessibilityLabel={model.isPersonal ? 'Edit note' : 'Add to notes'}
           accessibilityRole="button"
@@ -1011,28 +974,74 @@ export default function NoteDetailScreen({
             onEdit();
           }}
           style={({ pressed }) => [
-            model.isPersonal || !model.sourceUrl
-              ? styles.openButton
-              : styles.copyButton,
+            styles.openButton,
             pressed && styles.pressed,
           ]}
         >
           <Ionicons
-            color={
-              model.isPersonal || !model.sourceUrl ? '#ffffff' : COLORS.text
-            }
+            color={adaptiveColor('#ffffff')}
             name={model.isPersonal ? 'create-outline' : 'add-circle-outline'}
             size={19}
           />
-          <Text
-            style={
-              model.isPersonal || !model.sourceUrl
-                ? styles.openText
-                : styles.copyText
-            }
-          >
+          <Text style={styles.openText}>
             {model.isPersonal ? 'Edit note' : 'Add note'}
           </Text>
+        </Pressable>
+        {model.sourceUrl && screenWidth >= 360 ? (
+          <Pressable
+            accessibilityLabel="Open original"
+            accessibilityRole="link"
+            onPress={() => openUrl(model.sourceUrl)}
+            style={({ pressed }) => [
+              styles.dockIcon,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons color={COLORS.text} name="open-outline" size={21} />
+          </Pressable>
+        ) : null}
+        {model.sourceUrl ? (
+          <Pressable
+            accessibilityLabel="Copy link"
+            accessibilityRole="button"
+            onPress={() => copyText(model.sourceUrl, 'Link copied')}
+            style={({ pressed }) => [
+              styles.dockIcon,
+              pressed && styles.pressed,
+            ]}
+          >
+            <Ionicons color={COLORS.text} name="link-outline" size={21} />
+          </Pressable>
+        ) : null}
+        <Pressable
+          accessibilityLabel="Copy as Markdown"
+          accessibilityRole="button"
+          onPress={copyMarkdown}
+          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
+        >
+          <Ionicons
+            color={COLORS.text}
+            name="document-text-outline"
+            size={21}
+          />
+        </Pressable>
+        <Pressable
+          accessibilityLabel="Copy item ID"
+          accessibilityRole="button"
+          onPress={copyItemId}
+          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
+        >
+          <Ionicons color={COLORS.text} name="copy-outline" size={21} />
+        </Pressable>
+        <Pressable
+          accessibilityLabel={
+            model.isPersonal ? 'Delete note' : 'Delete saved item'
+          }
+          accessibilityRole="button"
+          onPress={confirmDelete}
+          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
+        >
+          <Ionicons color={COLORS.error} name="trash-outline" size={21} />
         </Pressable>
       </View>
 
@@ -1166,7 +1175,7 @@ export default function NoteDetailScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.background },
   header: {
     height: 54,
@@ -1181,7 +1190,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerRight: { alignItems: 'flex-end', paddingRight: 12 },
   headerIdentity: {
     position: 'absolute',
     left: 72,
@@ -1234,8 +1242,8 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     marginBottom: 20,
   },
-  body: { color: '#2c2c2e', fontSize: 17, lineHeight: 27 },
-  noteBody: { color: '#2c2c2e', fontSize: 18, lineHeight: 28 },
+  body: { color: adaptiveColor('#2c2c2e'), fontSize: 17, lineHeight: 27 },
+  noteBody: { color: adaptiveColor('#2c2c2e'), fontSize: 18, lineHeight: 28 },
   personalImages: { marginTop: 24 },
   engagement: {
     flexDirection: 'row',
@@ -1280,7 +1288,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ecece9',
+    backgroundColor: adaptiveColor('#ecece9'),
   },
   imageUnavailable: { alignItems: 'center', gap: 5 },
   imageUnavailableText: { color: COLORS.muted, fontSize: 11 },
@@ -1306,10 +1314,14 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 2,
   },
-  textActionLabel: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
+  textActionLabel: {
+    color: COLORS.secondary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
   videoThumb: { marginBottom: 18, alignItems: 'center' },
   videoImage: { borderRadius: 14 },
-  videoPlaceholder: { backgroundColor: '#ecece9' },
+  videoPlaceholder: { backgroundColor: adaptiveColor('#ecece9') },
   videoEmptyTranscript: { color: COLORS.muted, fontSize: 14, marginTop: 3 },
   transcriptArea: { marginTop: 5 },
   retryAction: {
@@ -1320,7 +1332,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: COLORS.text,
   },
-  retryActionText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  retryActionText: {
+    color: adaptiveColor('#ffffff'),
+    fontSize: 13,
+    fontWeight: '600',
+  },
   comment: { paddingVertical: 18 },
   commentSeparated: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -1340,7 +1356,11 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   commentLikes: { color: COLORS.muted, fontSize: 12 },
-  commentText: { color: '#343432', fontSize: 15, lineHeight: 23 },
+  commentText: {
+    color: adaptiveColor('#343432'),
+    fontSize: 15,
+    lineHeight: 23,
+  },
   articleSeparated: {
     marginTop: 34,
     paddingTop: 24,
@@ -1354,7 +1374,11 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 23,
   },
-  articleOpenText: { color: COLORS.secondary, fontSize: 14, fontWeight: '600' },
+  articleOpenText: {
+    color: COLORS.secondary,
+    fontSize: 14,
+    fontWeight: '600',
+  },
   infoRow: {
     paddingVertical: 13,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -1370,7 +1394,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     borderRadius: 999,
-    backgroundColor: '#ebebe8',
+    backgroundColor: adaptiveColor('#ebebe8'),
     paddingHorizontal: 10,
     paddingVertical: 7,
   },
@@ -1381,7 +1405,7 @@ const styles = StyleSheet.create({
     minHeight: 40,
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#cececa',
+    borderColor: adaptiveColor('#cececa'),
     backgroundColor: COLORS.paper,
     paddingHorizontal: 11,
     color: COLORS.text,
@@ -1393,7 +1417,11 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: COLORS.text,
   },
-  tagSaveText: { color: '#ffffff', fontSize: 13, fontWeight: '600' },
+  tagSaveText: {
+    color: adaptiveColor('#ffffff'),
+    fontSize: 13,
+    fontWeight: '600',
+  },
   addTag: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1413,8 +1441,10 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.line,
     backgroundColor: COLORS.background,
   },
+  compactDock: { gap: 6, paddingHorizontal: 12 },
   openButton: {
     flex: 1,
+    minWidth: 90,
     minHeight: 45,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1423,20 +1453,21 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     backgroundColor: COLORS.text,
   },
-  openText: { color: '#ffffff', fontSize: 14, fontWeight: '600' },
-  copyButton: {
-    minHeight: 45,
-    flexDirection: 'row',
+  openText: {
+    color: adaptiveColor('#ffffff'),
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  dockIcon: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 7,
-    paddingHorizontal: 15,
     borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#d1d1ce',
     backgroundColor: COLORS.paper,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: COLORS.line,
   },
-  copyText: { color: COLORS.text, fontSize: 13, fontWeight: '600' },
   pressed: { opacity: 0.68 },
   feedback: {
     position: 'absolute',
@@ -1447,7 +1478,11 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: COLORS.text,
   },
-  feedbackText: { color: '#ffffff', fontSize: 12, fontWeight: '600' },
+  feedbackText: {
+    color: adaptiveColor('#ffffff'),
+    fontSize: 12,
+    fontWeight: '600',
+  },
   progress: {
     position: 'absolute',
     top: 95,
