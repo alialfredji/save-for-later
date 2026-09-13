@@ -261,6 +261,7 @@ export function canonicalPayloadFromExtraction(result, previous = {}) {
         : undefined,
     engagement: engagementFrom(content, result.capturedAt),
     media: media.length ? media : undefined,
+    annotationMedia: previous.annotationMedia,
     comments: commentsFrom(result),
     links: links.length ? links : undefined,
     articles: articles.length ? articles : undefined,
@@ -375,6 +376,20 @@ export function normalizeSavedItem(input) {
   };
 }
 
+export function applySavedItemChanges(current, changes, updatedAt) {
+  const { text, ...directChanges } = changes;
+  return normalizeSavedItem({
+    ...current,
+    ...directChanges,
+    updatedAt,
+    annotation: Object.hasOwn(directChanges, 'annotation')
+      ? directChanges.annotation
+      : text === undefined
+        ? current.annotation
+        : text,
+  });
+}
+
 export function validateSavedItem(item) {
   const issues = [];
   if (!ITEM_TYPES.has(item.itemType)) issues.push('invalid itemType');
@@ -386,10 +401,19 @@ export function validateSavedItem(item) {
     issues.push('invalid payload schemaVersion');
   if ((item.payload?.media || []).length > MAX_MEDIA)
     issues.push('too many media items');
+  if ((item.payload?.annotationMedia || []).length > MAX_MEDIA)
+    issues.push('too many annotation images');
+  if (
+    (item.payload?.annotationMedia || []).some(
+      (media) => media.type !== 'image',
+    )
+  )
+    issues.push('annotation media must be images');
   if ((item.payload?.comments?.items || []).length > MAX_COMMENTS)
     issues.push('too many comments');
   const allMedia = [
     ...(item.payload?.media || []),
+    ...(item.payload?.annotationMedia || []),
     ...(item.payload?.comments?.items || []).flatMap(
       (comment) => comment.media || [],
     ),
@@ -426,6 +450,38 @@ export function writableSavedItem(item) {
     listId: normalized.listId,
     ...(normalized._rawExtraction
       ? { rawExtraction: normalized._rawExtraction }
+      : {}),
+  };
+}
+
+export function writableSavedItemUpdate(item, changes) {
+  if (item.itemType !== 'link') {
+    const body = writableSavedItem({ ...item, ...changes });
+    if (
+      item.itemType === 'social' &&
+      !body.payload.annotationMedia?.length &&
+      !item.payload?.annotationMedia?.length
+    ) {
+      const { annotationMedia, ...payload } = body.payload;
+      return { ...body, payload };
+    }
+    return body;
+  }
+  const normalized = normalizeSavedItem({ ...item, ...changes });
+  const issues = validateSavedItem(normalized);
+  if (issues.length)
+    throw new Error(`Invalid saved item: ${issues.join(', ')}`);
+  return {
+    annotation: normalized.annotation,
+    tags: normalized.tags,
+    listId: normalized.listId,
+    ...(normalized.payload.annotationMedia !== undefined
+      ? {
+          payload: {
+            schemaVersion: 1,
+            annotationMedia: normalized.payload.annotationMedia,
+          },
+        }
       : {}),
   };
 }

@@ -37,6 +37,23 @@ test('accepts bounded article and comment media in version 1 payloads', () => {
   assert.equal(payload.articles?.[0]?.text, 'Full body');
 });
 
+test('keeps personal images separate from captured social and link media', () => {
+  const ownImage = { id: 'own-1', type: 'image', storagePath: 'sha256/aa/own.jpg', position: 0 };
+  for (const itemType of ['social', 'link'] as const) {
+    const item = createSavedItemSchema.parse({ ...base, itemType,
+      platform: itemType === 'social' ? 'threads' : null,
+      payload: { schemaVersion: 1,
+        media: [{ id: 'captured-1', type: 'image', sourceUrl: 'https://example.com/post.jpg', position: 0 }],
+        annotationMedia: [ownImage] },
+    });
+    assert.deepEqual(item.payload.annotationMedia, [ownImage]);
+    assert.equal(item.payload.media?.[0]?.id, 'captured-1');
+  }
+  assert.equal(parsePayload({ schemaVersion: 1 }).annotationMedia, undefined);
+  assert.throws(() => parsePayload({ schemaVersion: 1, annotationMedia: [{ ...ownImage, type: 'video' }] }));
+  assert.throws(() => parsePayload({ schemaVersion: 1, annotationMedia: Array.from({ length: MAX_MEDIA_ITEMS + 1 }, (_, position) => ({ ...ownImage, id: String(position), position })) }));
+});
+
 test('accepts local video transcription jobs and rejects extra error fields', () => {
   const payload = {
     schemaVersion: 1,
@@ -46,6 +63,19 @@ test('accepts local video transcription jobs and rejects extra error fields', ()
   };
   assert.equal(parsePayload(payload).jobs?.transcription.state, 'pending');
   assert.throws(() => parsePayload({ ...payload, jobs: { transcription: { ...payload.jobs.transcription, error: { code: 'failed', message: 'Failed', url: 'https://private.example/video' } } } }));
+});
+
+test('accepts a transcript on a thumbnail and comments without likes', () => {
+  const payload = parsePayload({
+    schemaVersion: 1,
+    media: [{ id: 'video-preview', type: 'thumbnail', position: 0,
+      transcript: { status: 'complete', text: 'Spoken words' } }],
+    comments: { status: 'partial', capturedCount: 1, truncated: true,
+      items: [{ text: 'A reply', author: { name: 'Reader' }, position: 0 }] },
+  });
+  assert.equal(payload.media?.[0]?.transcript?.text, 'Spoken words');
+  assert.equal(payload.comments?.items[0]?.author?.name, 'Reader');
+  assert.equal(payload.comments?.items[0]?.likes, undefined);
 });
 
 test('uses a conflict for an explicit unsupported schema version', () => {

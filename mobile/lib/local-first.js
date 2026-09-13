@@ -12,7 +12,7 @@ import {
   QUEUE_KEY,
   migrateStoredState,
 } from './cache-migration.mjs';
-import { normalizeSavedItem } from './saved-item.mjs';
+import { applySavedItemChanges, normalizeSavedItem } from './saved-item.mjs';
 import {
   addQueueAction,
   completeQueueAction,
@@ -354,18 +354,12 @@ export function createSavedItem(text, tags = [], listId = '1') {
 
 export async function updateSavedItem(item, changes) {
   await loadLocalState();
-  const { text, ...directChanges } = changes;
   return saveLocalItem((currentItems) => {
     const current = currentItems.find(
       (candidate) => candidate._localId === item._localId,
     );
     if (!current) throw new Error('Saved item no longer exists.');
-    return normalizeSavedItem({
-      ...current,
-      ...directChanges,
-      updatedAt: new Date().toISOString(),
-      annotation: text === undefined ? current.annotation : text,
-    });
+    return applySavedItemChanges(current, changes, new Date().toISOString());
   }, 'update');
 }
 

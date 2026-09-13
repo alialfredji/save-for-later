@@ -5,7 +5,7 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.alialfredji.saveforlater",
@@ -37,6 +37,14 @@
           "photosPermission": "Allow $(PRODUCT_NAME) to add photos to notes.",
           "cameraPermission": false,
           "microphonePermission": false
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow $(PRODUCT_NAME) to select photos for notes.",
+          "savePhotosPermission": "Allow $(PRODUCT_NAME) to save images from notes to Photos.",
+          "granularPermissions": ["photo"]
         }
       ],
       [
