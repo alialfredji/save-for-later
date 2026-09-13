@@ -16,7 +16,8 @@
         "tinted": "./assets/icon-tinted.png"
       },
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "Later. needs access to your personal API on this network."
+        "NSLocalNetworkUsageDescription": "Later. needs access to your personal API on this network.",
+        "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to record audio for transcription."
       }
     },
     "android": {
@@ -36,7 +37,7 @@
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to add photos to notes.",
           "cameraPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription."
         }
       ],
       [
@@ -57,7 +58,7 @@
       [
         "expo-speech-recognition",
         {
-          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for on-device transcription.",
+          "microphonePermission": "Allow $(PRODUCT_NAME) to record audio for transcription.",
           "speechRecognitionPermission": "Allow $(PRODUCT_NAME) to transcribe speech."
         }
       ],
