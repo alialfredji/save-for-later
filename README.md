@@ -79,7 +79,8 @@ Build the native app once:
 
 ```bash
 cd mobile
-npx expo prebuild --platform ios
+npm ci
+npx expo prebuild --clean --platform ios
 cd ..
 npm run mobile:ios:device
 ```
@@ -88,12 +89,17 @@ To install **Later Dev** beside the production app, build with the dev variant:
 
 ```bash
 cd mobile
+npm ci
 APP_VARIANT=dev npx expo prebuild --clean --platform ios
 APP_VARIANT=dev npx expo run:ios --device --configuration Release
 ```
 
 The default app configuration keeps the production name and bundle ID. Later Dev
 has its own API settings and Keychain entry.
+
+Install dependencies before prebuilding so CocoaPods includes every native
+module. After adding or updating a native dependency, rerun prebuild with
+`--clean` before building the iOS app.
 
 Expo Go cannot load the speech-recognition native module. For later
 JavaScript-only changes, keep the API running and use:
