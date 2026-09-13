@@ -10,7 +10,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { SourceIcon } from './source-icon';
 import { adaptiveColor } from './lib/theme';
 import { useThemedStyles } from './lib/theme';
@@ -29,34 +29,36 @@ export function CollectionSheet({ title, note, onClose, children }) {
       animationType="slide"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        style={styles.keyboardWrap}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <SafeAreaView
-          edges={['top', 'right', 'bottom', 'left']}
-          style={styles.sheet}
+      <SafeAreaProvider>
+        <KeyboardAvoidingView
+          style={styles.keyboardWrap}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.heading}>
-            <Text style={styles.title}>{title}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              onPress={onClose}
-              style={styles.close}
-            >
-              <Ionicons name="close" size={22} color={INK()} />
-            </Pressable>
-          </View>
-          {note ? <Text style={styles.note}>{note}</Text> : null}
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            style={styles.choices}
+          <SafeAreaView
+            edges={['top', 'right', 'bottom', 'left']}
+            style={styles.sheet}
           >
-            {children}
-          </ScrollView>
-        </SafeAreaView>
-      </KeyboardAvoidingView>
+            <View style={styles.heading}>
+              <Text style={styles.title}>{title}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                onPress={onClose}
+                style={styles.close}
+              >
+                <Ionicons name="close" size={22} color={INK()} />
+              </Pressable>
+            </View>
+            {note ? <Text style={styles.note}>{note}</Text> : null}
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              style={styles.choices}
+            >
+              {children}
+            </ScrollView>
+          </SafeAreaView>
+        </KeyboardAvoidingView>
+      </SafeAreaProvider>
     </Modal>
   );
 }
