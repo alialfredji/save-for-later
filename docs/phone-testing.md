@@ -74,13 +74,16 @@ Expo Go cannot load the required native speech module:
 
 ```bash
 cd mobile
-npx expo prebuild --platform ios
+npm ci
+npx expo prebuild --clean --platform ios
 cd ..
 npm run mobile:ios:device
 ```
 
 Select the trusted iPhone when prompted. Rebuild after native dependency,
-permission, or Expo plugin changes. JavaScript-only changes need only:
+permission, or Expo plugin changes; install dependencies before regenerating
+the native project so CocoaPods links new modules. JavaScript-only changes need
+only:
 
 ```bash
 npm run mobile:start
