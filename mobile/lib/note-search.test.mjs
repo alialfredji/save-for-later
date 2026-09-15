@@ -22,6 +22,7 @@ const item = {
 test('matches the user annotation and primary captured content', () => {
   for (const query of [
     'garden project',
+    'ideas',
     'QUIETER INTERFACE',
     'captured post',
     'practical design',
@@ -41,8 +42,7 @@ test('normalizes whitespace and treats query characters literally', () => {
   );
 });
 
-test('does not search tags, transcripts, comments, or implementation data', () => {
-  assert.equal(matchesNoteQuery(item, 'Ideas'), false);
+test('does not search transcripts, comments, or implementation data', () => {
   assert.equal(matchesNoteQuery(item, 'spoken phrase'), false);
   assert.equal(matchesNoteQuery(item, 'comment phrase'), false);
   assert.equal(

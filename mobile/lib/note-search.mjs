@@ -10,6 +10,7 @@ export function noteSearchText(item) {
 
   return [
     item?.annotation,
+    ...(Array.isArray(item?.tags) ? item.tags : []),
     content?.title,
     content?.text,
     content?.description,
