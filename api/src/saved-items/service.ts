@@ -163,10 +163,11 @@ export function savedItems(db: Database) {
           payload = CASE WHEN item_type = 'link' THEN jsonb_set(payload, '{processing}',
             jsonb_build_object('processorVersion', 1, 'attempts', 0, 'issues', '[]'::jsonb), true)
             ELSE jsonb_set(payload, '{processing,attempts}', to_jsonb(COALESCE((payload #>> '{processing,attempts}')::int, 0) + 1), true) END,
-          updated_at = now() WHERE id = $1 AND process_status IN ('partial', 'failed') RETURNING *`, [idSchema.parse(id)]);
+          updated_at = now() WHERE id = $1 AND (process_status IN ('partial', 'failed') OR
+            (item_type IN ('social', 'link') AND process_status = 'complete')) RETURNING *`, [idSchema.parse(id)]);
         if (!result.rows[0]) {
           const exists = await client.query('SELECT 1 FROM saved_items WHERE id = $1', [id]);
-          throw new ApiError(exists.rows[0] ? 409 : 404, exists.rows[0] ? 'INVALID_STATE_TRANSITION' : 'SAVED_ITEM_NOT_FOUND', exists.rows[0] ? 'Only failed or partial items can be retried' : 'Saved item not found');
+          throw new ApiError(exists.rows[0] ? 409 : 404, exists.rows[0] ? 'INVALID_STATE_TRANSITION' : 'SAVED_ITEM_NOT_FOUND', exists.rows[0] ? 'Only failed or partial items, or completed social and link items, can be refreshed' : 'Saved item not found');
         }
         await client.query("UPDATE media_download_jobs SET status = 'pending', attempts = 0, last_error = null, next_attempt_at = now(), updated_at = now() WHERE saved_item_id = $1 AND status = 'failed'", [id]);
         await enqueueMediaJobs(client, id, result.rows[0].payload);

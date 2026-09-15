@@ -12,8 +12,8 @@ const client = new Client({ name: 'mcp-integration', version: '1.0.0' });
 await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
 try {
   const tools = (await client.listTools()).tools.map(tool => tool.name);
-  assert.deepEqual(tools.sort(), ['create_note', 'create_note_from_link', 'get_note', 'get_raw_extractions',
-    'retry_note_processing', 'search_notes', 'set_note_archived', 'update_note', 'upload_note_image'].sort());
+  assert.deepEqual(tools.sort(), ['create_note', 'create_note_from_link', 'crop_image', 'get_note', 'get_raw_extractions',
+    'list_note_lists', 'retry_note_processing', 'search_notes', 'set_note_archived', 'update_note', 'upload_note_image'].sort());
   assert.ok(!tools.includes('delete_note'));
   const call = async (name: string, args: Record<string, unknown>) => {
     const response = await client.callTool({ name, arguments: args });
@@ -22,10 +22,20 @@ try {
   };
   const image = await call('upload_note_image', { contentType: 'image/png',
     base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2XcAAAAASUVORK5CYII=' });
-  const created = await call('create_note', { text: 'MCP integration note', images: [image.image.storagePath], tags: ['#Alpha', ' alpha ', 'Beta'] });
+  const cropped = await client.callTool({ name: 'crop_image', arguments: { mimeType: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2XcAAAAASUVORK5CYII=' } });
+  assert.equal(cropped.isError, false);
+  assert.equal((cropped.content as { type: string }[])[0]?.type, 'image');
+  const lists = await call('list_note_lists', {});
+  const readingList = lists.lists.find((list: { systemKey: string | null }) => list.systemKey === 'reading');
+  assert.ok(readingList);
+  const created = await call('create_note', { text: 'MCP integration note', images: [image.image.storagePath],
+    tags: ['#Alpha', ' alpha ', 'Beta'], listId: readingList.id });
   assert.deepEqual(created.tags, ['Alpha', 'Beta']);
+  assert.equal(created.listId, readingList.id);
   const id = created.id as string;
   const fetched = await call('get_note', { id });
+  assert.equal(fetched.item.listId, readingList.id);
   assert.equal(fetched.item.payload.media[0].storagePath, image.image.storagePath);
   assert.equal(fetched.item.payload.media[0].type, 'image');
   const imageOnly = await call('create_note', { images: [image.image.storagePath] });

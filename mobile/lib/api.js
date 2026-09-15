@@ -10,6 +10,28 @@ const API_URL_KEY = 'saved-items.api-url';
 const API_TOKEN_KEY = 'saved-items.api-token';
 let cachedConfig;
 
+function getWebApiConfig() {
+  try {
+    return {
+      apiUrl: window.localStorage.getItem(API_URL_KEY) || '',
+      token: window.localStorage.getItem(API_TOKEN_KEY) || '',
+    };
+  } catch {
+    return { apiUrl: '', token: '' };
+  }
+}
+
+function saveWebApiConfig(config) {
+  try {
+    window.localStorage.setItem(API_URL_KEY, config.apiUrl);
+    window.localStorage.setItem(API_TOKEN_KEY, config.token);
+  } catch {
+    throw new Error(
+      'Browser storage is unavailable. Allow site data to keep the access token between visits.',
+    );
+  }
+}
+
 function normalizeApiUrl(value) {
   const url = new URL(String(value || '').trim());
   if (
@@ -28,12 +50,14 @@ export async function getApiConfig() {
     const localProxy =
       process.env.EXPO_PUBLIC_LOCAL_API_PROXY === 'true' &&
       /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(window.location.origin);
+    const storedConfig = getWebApiConfig();
     cachedConfig = localProxy
       ? { apiUrl: window.location.origin, token: 'local-web-proxy' }
       : {
-          apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
+          apiUrl: storedConfig.apiUrl || process.env.EXPO_PUBLIC_API_URL || '',
           // Only a non-secret placeholder for the loopback QA proxy belongs here.
-          token: process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN || '',
+          token:
+            storedConfig.token || process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN || '',
         };
     return cachedConfig;
   }
@@ -52,7 +76,9 @@ export async function saveApiConfig({ apiUrl, token }) {
   const normalizedUrl = normalizeApiUrl(apiUrl);
   const cleanToken = String(token || '').trim();
   if (!cleanToken) throw new Error('Access token is required.');
-  if (Platform.OS !== 'web') {
+  if (Platform.OS === 'web') {
+    saveWebApiConfig({ apiUrl: normalizedUrl, token: cleanToken });
+  } else {
     await Promise.all([
       SecureStore.setItemAsync(API_URL_KEY, normalizedUrl),
       SecureStore.setItemAsync(API_TOKEN_KEY, cleanToken),

@@ -71,9 +71,9 @@ For the iOS simulator, use:
 EXPO_PUBLIC_API_URL=http://127.0.0.1:3000
 ```
 
-The token is entered in the app's connection settings and stored in iOS
-Keychain. It must not be added to `mobile/.env.local`, source code, or
-`app.json`.
+The token is entered in the app's connection settings. It is stored in iOS
+Keychain for the native app and in browser local storage for the web app. It
+must not be added to `mobile/.env.local`, source code, or `app.json`.
 
 Build the native app once:
 

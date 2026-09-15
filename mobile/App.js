@@ -367,6 +367,7 @@ function NotePreview({ item, listName, showList, onPress, onMore }) {
         accessibilityRole="button"
         accessibilityLabel={`Open ${title}`}
         onPress={onPress}
+        onLongPress={() => onMore(item)}
         style={({ pressed }) => pressed && styles.noteCardPressed}
       >
         <View style={styles.previewSourceLine}>
@@ -711,11 +712,6 @@ function HomeScreen({
                 ? 'Add tags'
                 : 'Item actions'
           }
-          note={
-            picker === 'actions'
-              ? notePresentation(movingItem).title
-              : undefined
-          }
           onClose={() => setPicker(null)}
         >
           {picker === 'move' ? (
@@ -988,7 +984,7 @@ function SettingsScreen({
         />
         <Text style={styles.emptyBody}>
           {Platform.OS === 'web'
-            ? 'For this web session, the token is kept only in memory and is cleared when the page reloads.'
+            ? 'The token is stored in this browser and reused on future visits.'
             : 'The token is stored in the device keychain and is never bundled in the app.'}
         </Text>
         {error ? <Text style={styles.emptyBody}>{error}</Text> : null}
@@ -1622,7 +1618,7 @@ const EditorScreen = forwardRef(function EditorScreen(
                   autoFocus
                   maxLength={32}
                   onChangeText={setTagText}
-                  onSubmitEditing={addTag}
+                  onSubmitEditing={() => addTag()}
                   placeholder="Tag name"
                   placeholderTextColor="#a3a3a0"
                   returnKeyType="done"
@@ -1649,7 +1645,7 @@ const EditorScreen = forwardRef(function EditorScreen(
                   accessibilityLabel="Save tag"
                   disabled={!tagText.trim()}
                   hitSlop={8}
-                  onPress={addTag}
+                  onPress={() => addTag()}
                   style={({ pressed }) => [
                     styles.smallIconButton,
                     pressed && styles.buttonPressed,
@@ -2264,7 +2260,7 @@ export default function App() {
     setScreen('editor');
   };
 
-  const retryEnrichment = async (item) => {
+  const refetchPost = async (item) => {
     try {
       if (item.itemType === 'link') {
         await retryProcessing(item.id);
@@ -2285,9 +2281,9 @@ export default function App() {
           : item._capture,
       });
       replaceItem(updatedItem);
-    } catch (retryError) {
-      setError(`Could not retry: ${retryError.message}`);
-      Alert.alert('Could not retry', retryError.message);
+    } catch (refreshError) {
+      setError(`Could not refresh: ${refreshError.message}`);
+      Alert.alert('Could not refresh', refreshError.message);
     }
   };
 
@@ -2363,7 +2359,7 @@ export default function App() {
                         setEditorSession((current) => current + 1);
                         setScreen('editor');
                       }}
-                      onRetry={() => retryEnrichment(detailItem)}
+                      onRefetch={() => refetchPost(detailItem)}
                       onRetryTranscript={() => retryTranscript(detailItem)}
                       onUpdate={replaceItem}
                     />

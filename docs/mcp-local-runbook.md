@@ -20,7 +20,7 @@ Keep that terminal open. The API requires Node 22 or newer. In another terminal,
 
 Already configured on this Mac: the global `save-for-later-local` entry in `~/.codex/config.toml` points at the local URL. Its `http_headers_helper` invokes `scripts/mcp-auth-header.mjs`, which reads the private `api/.env` when connecting. The token is absent from shared config and no environment export is needed. Write tools use `default_tools_approval_mode = "writes"`.
 
-Run `codex mcp get save-for-later-local`, then start `codex` and type `/mcp` in a new conversation. Find `save-for-later-local` and its nine tools. In the Codex/ChatGPT desktop app on this same host, restart the app after the configuration change, check **Settings → MCP servers** for the enabled entry, and type `/mcp` in a new task. Do not add a duplicate. If the helper fails, check that the worktree, `api/.env`, and API listener still exist. The CLI and desktop share the local MCP config, as described in [OpenAI's MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+Run `codex mcp get save-for-later-local`, then start `codex` and type `/mcp` in a new conversation. Find `save-for-later-local` and its ten tools. In the Codex/ChatGPT desktop app on this same host, restart the app after the configuration change, check **Settings → MCP servers** for the enabled entry, and type `/mcp` in a new task. Do not add a duplicate. If the helper fails, check that the worktree, `api/.env`, and API listener still exist. The CLI and desktop share the local MCP config, as described in [OpenAI's MCP guide](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
 
 The actual Codex CLI was tested with `search_notes(limit: 1)` and returned one item successfully. Desktop discovery still needs a restart and UI check in the user's app session.
 
@@ -30,8 +30,8 @@ To reproduce on another Mac: create fresh private credentials, run `codex mcp ad
 
 Use a new Codex task with this MCP server. Save returned IDs for follow-ups:
 
-1. “List the tools on `save-for-later-local`. Is there a delete or unrestricted API tool?” Expect nine tools and no delete tool.
-2. “Save a note saying `MCP smoke test 2026-09-12` with tags `#Test` and `mcp`. Give me its ID.” Expect `create_note` and normalized tags.
+1. “List the tools on `save-for-later-local`. Is there a delete or unrestricted API tool?” Expect ten tools and no delete tool.
+2. “Show my note lists, then save a note saying `MCP smoke test 2026-09-12` with tags `#Test` and `mcp` in Reading. Give me its ID.” Expect `list_note_lists`, followed by `create_note` with the Reading list ID and normalized tags.
 3. “Search my notes for that text, then get the full note by ID.” Expect matching text, tags, and stable ID.
 4. “Replace its annotation with `MCP smoke test updated` and its tags with `verified`; read it back.” Expect the update to persist.
 5. “Archive that note, check that ordinary search hides it, search with `archived: true`, then restore it.” Expect reversible archive.
