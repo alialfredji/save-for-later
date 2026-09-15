@@ -222,7 +222,7 @@ export default function NoteDetailScreen({
   onBack,
   onDelete,
   onEdit,
-  onRetry,
+  onRefetch,
   onRetryTranscript,
   onUpdate,
 }) {
@@ -946,13 +946,37 @@ export default function NoteDetailScreen({
                 {issue.message}
               </Text>
             ))}
-            {['failed', 'partial'].includes(item.processStatus) ? (
+            {['social', 'link'].includes(item.itemType) ? (
               <Pressable
+                accessibilityLabel="Refetch post data"
                 accessibilityRole="button"
-                onPress={onRetry}
-                style={styles.retryAction}
+                disabled={['pending', 'processing'].includes(
+                  item.processStatus,
+                )}
+                onPress={onRefetch}
+                style={[
+                  styles.retryAction,
+                  ['pending', 'processing'].includes(item.processStatus) &&
+                    styles.retryActionDisabled,
+                ]}
               >
-                <Text style={styles.retryActionText}>Retry capture</Text>
+                {['pending', 'processing'].includes(item.processStatus) ? (
+                  <ActivityIndicator
+                    color={adaptiveColor('#ffffff')}
+                    size="small"
+                  />
+                ) : (
+                  <Ionicons
+                    color={adaptiveColor('#ffffff')}
+                    name="refresh-outline"
+                    size={16}
+                  />
+                )}
+                <Text style={styles.retryActionText}>
+                  {['pending', 'processing'].includes(item.processStatus)
+                    ? 'Refetching data…'
+                    : 'Refetch data'}
+                </Text>
               </Pressable>
             ) : null}
             {item._syncError ? (
@@ -1326,12 +1350,16 @@ const baseStyles = StyleSheet.create({
   transcriptArea: { marginTop: 5 },
   retryAction: {
     alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
     marginTop: 20,
     paddingVertical: 11,
     paddingHorizontal: 15,
     borderRadius: 10,
     backgroundColor: COLORS.text,
   },
+  retryActionDisabled: { opacity: 0.55 },
   retryActionText: {
     color: adaptiveColor('#ffffff'),
     fontSize: 13,

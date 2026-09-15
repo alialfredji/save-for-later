@@ -171,7 +171,7 @@ integration('publishes remote MCP OAuth metadata and challenges missing tokens',
   } finally { await oauthApp.close(); }
 });
 
-integration('creates, replays idempotently, lists, patches, retries, and deletes', async () => {
+integration('creates, replays idempotently, lists, patches, refreshes, and deletes', async () => {
   const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'action-1' };
   const body = { itemType: 'note', processStatus: 'failed', annotation: 'hello', payload: { schemaVersion: 1, processing: { processorVersion: 1, attempts: 0, issues: [] } }, tags: ['one'] };
   const created = await app.inject({ method: 'POST', url: '/v1/saved-items', headers, payload: body });
@@ -188,6 +188,12 @@ integration('creates, replays idempotently, lists, patches, retries, and deletes
   assert.equal(retried.statusCode, 200, retried.body); assert.equal(retried.json().item.processStatus, 'pending');
   const retryAgain = await app.inject({ method: 'POST', url: `/v1/saved-items/${item.id}/process/retry`, headers });
   assert.equal(retryAgain.statusCode, 409);
+  const completeLink = await app.inject({ method: 'POST', url: '/v1/saved-items', headers: { ...headers, 'idempotency-key': 'action-2' },
+    payload: { itemType: 'link', sourceUrl: 'https://example.com/story', processStatus: 'complete', payload: { schemaVersion: 1 } } });
+  assert.equal(completeLink.statusCode, 201, completeLink.body);
+  const refreshed = await app.inject({ method: 'POST', url: `/v1/saved-items/${completeLink.json().item.id}/process/retry`, headers });
+  assert.equal(refreshed.statusCode, 200, refreshed.body); assert.equal(refreshed.json().item.processStatus, 'pending');
+  await app.inject({ method: 'DELETE', url: `/v1/saved-items/${completeLink.json().item.id}`, headers });
   const removed = await app.inject({ method: 'DELETE', url: `/v1/saved-items/${item.id}`, headers });
   assert.equal(removed.statusCode, 204);
   const missing = await app.inject({ method: 'DELETE', url: `/v1/saved-items/${item.id}`, headers });
