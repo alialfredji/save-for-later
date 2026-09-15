@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { collectMediaCandidates } from '../src/media/candidates.js';
-import { DownloadError, createPinnedLookup, safeNetworkCauseCode, validateRedirectUrl, validateRemoteUrl } from '../src/media/download.js';
-import { enqueueMediaJobs } from '../src/media/worker.js';
+import { DownloadError, createPinnedLookup, safeNetworkCauseCode, storeVideo, validateRedirectUrl, validateRemoteUrl } from '../src/media/download.js';
+import { downloadJobVideo, enqueueMediaJobs } from '../src/media/worker.js';
+import { extractPlatformVideo } from '../src/media/video-extractor.js';
 
 test('collects only canonical images, thumbnails, and avatars needing storage', () => {
   const candidates = collectMediaCandidates({ schemaVersion: 1, author: { avatar: { sourceUrl: 'https://example.com/avatar.jpg' } }, media: [
@@ -75,3 +79,132 @@ for (const unsafe of ['file:///etc/passwd', 'http://user:pass@example.com/a.jpg'
     await assert.rejects(validateRemoteUrl(unsafe), (error) => error instanceof DownloadError && error.code.startsWith('UNSAFE_'));
   });
 }
+
+const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d69736f32', 'hex');
+
+async function* chunks(data: Buffer) {
+  yield data.subarray(0, 8);
+  yield data.subarray(8);
+}
+
+test('streams a signature-verified video into content-addressed storage', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-'));
+  try {
+    const first = await storeVideo(chunks(mp4), 'video/mp4', { mediaRoot: root, maxBytes: 1024 });
+    const second = await storeVideo(chunks(mp4), 'application/octet-stream', { mediaRoot: root, maxBytes: 1024 });
+    assert.equal(first.storagePath, second.storagePath);
+    assert.match(first.storagePath, /^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.mp4$/);
+    assert.deepEqual(await readFile(join(root, first.storagePath)), mp4);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects oversized or invalid video bytes and removes temporary files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-'));
+  try {
+    await assert.rejects(storeVideo(chunks(mp4), 'video/mp4', { mediaRoot: root, maxBytes: 8 }),
+      (error) => error instanceof DownloadError && error.code === 'MEDIA_TOO_LARGE');
+    await assert.rejects(storeVideo(chunks(Buffer.from('not-video')), 'video/mp4', { mediaRoot: root, maxBytes: 1024 }),
+      (error) => error instanceof DownloadError && error.code === 'INVALID_MEDIA_TYPE');
+    assert.deepEqual(await readdir(join(root, '.tmp')), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('extracts a social video into verified storage with bounded safe arguments', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-extractor-'));
+  try {
+    const result = await extractPlatformVideo('https://www.youtube.com/shorts/video123', {
+      mediaRoot: root,
+      maxBytes: 1024,
+      platform: 'youtube',
+      run: async (command, args) => {
+        assert.equal(command, 'yt-dlp');
+        assert.ok(args.includes('--ignore-config'));
+        assert.deepEqual(args.slice(args.indexOf('--js-runtimes'), args.indexOf('--js-runtimes') + 2), ['--js-runtimes', 'node']);
+        assert.equal(args.includes('--max-downloads'), false);
+        assert.ok(args.includes('--no-playlist'));
+        assert.ok(args.includes('https://www.youtube.com/shorts/video123'));
+        const output = args[args.indexOf('--output') + 1]!;
+        const filepath = output.replace('%(ext)s', 'mp4');
+        await writeFile(filepath, mp4);
+        return filepath;
+      },
+    });
+    assert.deepEqual(await readFile(join(root, result.storagePath)), mp4);
+    assert.deepEqual((await readdir(join(root, '.tmp'))).filter(name => name.startsWith('extract-')), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects extractor URLs that do not match the saved platform', async () => {
+  await assert.rejects(
+    extractPlatformVideo('https://example.com/video', {
+      mediaRoot: '/tmp', maxBytes: 1024, platform: 'youtube', run: async () => '',
+    }),
+    (error) => error instanceof DownloadError && error.code === 'VIDEO_PLATFORM_URL_INVALID',
+  );
+});
+
+test('uses the saved post URL extractor when a video has no direct media URL', async () => {
+  const result = await downloadJobVideo(
+    {
+      id: 'job-1', saved_item_id: 'item-1', field_path: 'media.2.storagePath',
+      role: 'video', source_url: 'https://www.youtube.com/watch?v=video123',
+      page_url: 'https://www.youtube.com/watch?v=video123', platform: 'youtube', attempts: 0,
+    },
+    {
+      mediaRoot: '/tmp', maxImageBytes: 1024, maxVideoBytes: 2048,
+      extractVideo: async (url, options) => {
+        assert.equal(url, 'https://www.youtube.com/watch?v=video123');
+        assert.equal(options.platform, 'youtube');
+        assert.equal(options.position, 2);
+        assert.equal(options.maxBytes, 2048);
+        return { storagePath: 'sha256/aa/video.mp4', checksum: 'a'.repeat(64), contentType: 'video/mp4', bytes: 128 };
+      },
+    },
+  );
+  assert.equal(result.storagePath, 'sha256/aa/video.mp4');
+});
+
+test('falls back from an expired platform CDN URL to extraction from the saved post', async () => {
+  let extracted = false;
+  const result = await downloadJobVideo(
+    {
+      id: 'job-2', saved_item_id: 'item-2', field_path: 'media.0.storagePath', role: 'video',
+      source_url: 'https://v16-webapp-prime.tiktok.com/video/path',
+      page_url: 'https://www.tiktok.com/@creator/video/123', platform: 'tiktok', attempts: 0,
+    },
+    {
+      mediaRoot: '/tmp', maxImageBytes: 1024, maxVideoBytes: 2048,
+      downloadDirectVideo: async () => { throw new DownloadError('MEDIA_SOURCE_EXPIRED', 'expired', false); },
+      extractVideo: async () => {
+        extracted = true;
+        return { storagePath: 'sha256/bb/video.mp4', checksum: 'b'.repeat(64), contentType: 'video/mp4', bytes: 128 };
+      },
+    },
+  );
+  assert.equal(extracted, true);
+  assert.equal(result.storagePath, 'sha256/bb/video.mp4');
+});
+
+test('preserves the expired-link status when direct and extractor paths both fail', async () => {
+  await assert.rejects(
+    downloadJobVideo(
+      {
+        id: 'job-3', saved_item_id: 'item-3', field_path: 'media.0.storagePath', role: 'video',
+        source_url: 'https://video.twimg.com/video.mp4',
+        page_url: 'https://x.com/creator/status/123', platform: 'twitter', attempts: 0,
+      },
+      {
+        mediaRoot: '/tmp', maxImageBytes: 1024, maxVideoBytes: 2048,
+        downloadDirectVideo: async () => { throw new DownloadError('MEDIA_SOURCE_EXPIRED', 'expired', false); },
+        extractVideo: async () => { throw new DownloadError('MEDIA_EXTRACTOR_FAILED', 'failed', true); },
+      },
+    ),
+    (error) => error instanceof DownloadError && error.code === 'MEDIA_SOURCE_EXPIRED',
+  );
+});

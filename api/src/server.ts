@@ -10,7 +10,11 @@ const config = loadConfig();
 await mkdir(config.mediaRoot, { recursive: true });
 const db = createDatabase(config.databaseUrl);
 const app = await buildApp({ config, db });
-const stopWorker = startMediaWorker(db, { mediaRoot: config.mediaRoot, maxBytes: config.maxImageBytes }, config.mediaDownloadConcurrency);
+const stopWorker = startMediaWorker(db, {
+  mediaRoot: config.mediaRoot,
+  maxImageBytes: config.maxImageBytes,
+  maxVideoBytes: config.maxVideoBytes,
+}, config.mediaDownloadConcurrency);
 const stopWebWorker = startWebWorker(db);
 const stopSocialWorker = startSocialWorker(db);
 

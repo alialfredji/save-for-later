@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -34,6 +34,11 @@ test('uploaded images use the existing private file storage', async () => {
     const fetched = await app.inject({ method: 'GET', url: `/files/${storagePath}` });
     assert.equal(fetched.statusCode, 200);
     assert.deepEqual(fetched.rawPayload, png);
+    await mkdir(join(root, 'sha256', 'aa'), { recursive: true });
+    await writeFile(join(root, 'sha256', 'aa', 'video.mp4'), 'video');
+    const video = await app.inject({ method: 'GET', url: '/files/sha256/aa/video.mp4' });
+    assert.equal(video.statusCode, 200);
+    assert.equal(video.headers['content-type'], 'video/mp4');
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

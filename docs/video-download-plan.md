@@ -4,12 +4,18 @@
 
 Let a user download the video attached to a processed social note from the existing **Video** tab. The first request archives the video in backend media storage; later requests reuse that stored copy. Keep the feature deliberately narrow: one download action, no inline player, no video viewer, and no automatic download of every captured video.
 
+## Implemented scope
+
+The feature supports YouTube videos and Shorts, Instagram, TikTok, LinkedIn, Threads, and Twitter/X. Substack and Reddit are intentionally excluded. Each video in a multi-video post gets its own download action.
+
+Extraction and durable storage run in the API container, not on the phone or browser. The server first tries a captured direct media URL. If that URL is absent or expired, it tries the saved original post URL with pinned `yt-dlp` and `ffmpeg` tools included in the production Docker image; when a platform requires a refreshed direct URL, the existing capture refresh supplies it for one retry. The client only starts the job, polls its status, and downloads the authenticated stored file when ready.
+
 ## Product behavior
 
-1. Show **Download video** below the existing video poster when the note has a top-level `payload.media` entry with `type: "video"` and either `sourceUrl` or `storagePath`.
+1. Show a **Download video** action for each top-level `payload.media` entry with `type: "video"`. Existing YouTube notes receive a synthetic video entry backed by their original watch or Shorts URL.
 2. If `storagePath` already exists, download the authenticated backend file immediately.
 3. Otherwise, ask the API to archive that exact media entry. Show a small `Preparing video…` state and poll the archive status while the screen remains open.
-4. If the stored social-platform video URL is missing or has expired, run the existing refresh/reprocessing flow for the note, persist the newly resolved video URL, and retry the archive once. This happens behind the same button; the user should not have to manage URLs.
+4. If the stored social-platform media URL is missing or has expired, extract from the saved original post URL on the server. The existing capture refresh remains available as an additional retry path when an expiring direct URL can be refreshed.
 5. When archiving completes, download the stored file automatically:
    - iOS/native: save it to Photos using the existing Expo file-system and media-library packages.
    - Web: fetch it with the bearer token and trigger a browser file download.
@@ -18,7 +24,9 @@ Let a user download the video attached to a processed social note from the exist
 
 Use **Download video** as the single user-facing term. Video clipboard support is inconsistent, so a separate **Copy video** action is out of scope for this first version.
 
-UI reference: [`docs/screenshots/video-download-mockup.png`](screenshots/video-download-mockup.png). The mockup is directional; implementation should use the existing `NoteDetailScreen` components and design tokens rather than reproducing generated pixels.
+UI reference: [`docs/screenshots/video-download-mockup-current.png`](screenshots/video-download-mockup-current.png). This version follows the current dark, tabbed detail UI and bottom action bar. The mockup is directional; implementation should use the existing `NoteDetailScreen` components and design tokens rather than reproducing generated pixels.
+
+Implemented web UI: [`docs/screenshots/video-download-implemented-web.png`](screenshots/video-download-implemented-web.png).
 
 ## Backend
 
@@ -45,23 +53,24 @@ Add a small service operation that:
 
 - locks and loads the requested saved item;
 - selects a top-level media entry by its stable media `id`;
-- rejects missing entries, non-video entries, and videos without a usable `sourceUrl`;
+- rejects missing entries and non-video entries, while allowing a supported saved platform post URL to act as the extraction source when no direct media URL exists;
 - returns success immediately when `storagePath` is already present;
 - otherwise inserts the existing idempotent media job for `media.<index>.storagePath` with role `video`.
 
 The worker continues writing the final `storagePath` into the saved-item JSON payload. No new saved-item payload fields or migration are required.
 
-### 3. Refresh expired source URLs once
+### 3. Recover expired or missing source URLs
 
-The canonical media contract already stores each video's `sourceUrl`; keep doing that at capture time even though the URL may be temporary. When an archive attempt gets a response that clearly indicates expiry or removal (for example `401`, `403`, `404`, or `410`):
+The canonical media contract stores each video's direct `sourceUrl` when the capture adapter exposes one, even though it may be temporary. The worker tries that URL first. If it is missing or fails, it invokes the server-side extractor with the saved post URL. The extractor:
 
-- report `refresh_required` through the archive-status response;
-- invoke the app's existing social-note refresh/reprocessing path using the note's original/canonical post URL;
-- persist the refreshed payload, including the replacement video `sourceUrl`;
-- match the refreshed video by stable media ID first, then by the same video position only when the type and surrounding post still match;
-- retry the archive once with the refreshed URL.
+- accepts only the hostname family matching the saved platform;
+- reuses the API's public-address validation before invoking `yt-dlp`;
+- enforces the configured maximum size and a five-minute process timeout;
+- remuxes supported output to MP4 with `ffmpeg` when needed;
+- passes the bytes through the same signature verification, hashing, and content-addressed storage used by direct downloads;
+- returns stable, non-sensitive error codes rather than subprocess output.
 
-Do not repeatedly refresh or silently select a different video. If the platform no longer exposes a direct downloadable rendition, return a clear unavailable message. Platforms such as YouTube that do not currently produce an approved direct video URL remain unsupported until their capture adapter can provide one.
+If both the direct URL and extraction fail because the captured URL expired, the status asks the client to refresh the note once and retry. Do not repeatedly refresh or accept a client-provided remote URL.
 
 ### 4. Add two focused endpoints
 
@@ -74,7 +83,7 @@ Both endpoints stay behind the API's existing authentication hook. They must der
 
 ### 1. Expose the selected video cleanly
 
-Update `mobile/lib/note-detail-model.mjs` to return the first top-level video as `video`, while preserving the existing `thumbnail`/poster and transcript behavior.
+Update `mobile/lib/note-detail-model.mjs` to return all top-level videos as `videos`, while preserving the existing `video`, `thumbnail`/poster, and transcript behavior for compatibility.
 
 ### 2. Add API helpers
 
@@ -107,7 +116,7 @@ After the archive status becomes complete, refresh the in-memory item with the r
 
 Add `MAX_VIDEO_BYTES` to `api/src/config.ts` and `.env.example`. Use the current transcription ceiling of 1 GiB as the default so archive and transcription behavior do not disagree, while allowing deployments to lower it for disk control.
 
-No new runtime dependency should be necessary: the API already uses `file-type`, and the app already has Expo FileSystem and MediaLibrary.
+No new npm or mobile dependency is added. The final API Docker image installs pinned `yt-dlp==2026.8.19` plus `ffmpeg`; therefore deployment does not depend on software installed on a developer computer. The app continues using its existing Expo FileSystem and MediaLibrary packages.
 
 ## Tests
 
@@ -125,11 +134,11 @@ No new runtime dependency should be necessary: the API already uses `file-type`,
 
 ## Acceptance criteria
 
-- A processed social note with a direct downloadable video shows **Download video** in its Video tab.
+- A processed social note from YouTube/Shorts, Instagram, TikTok, LinkedIn, Threads, or Twitter/X shows a download action for each detected video in its Video tab; Substack and Reddit remain excluded.
 - Tapping it stores one signature-verified, size-bounded copy under `MEDIA_ROOT/sha256/...` before downloading it to the device/browser.
 - A second tap reuses the stored copy without fetching the social platform again.
 - Expired or unsupported platform URLs fail clearly and can be retried after the note is refreshed.
-- An expired stored URL triggers one automatic note refresh and archive retry before it fails.
+- A missing or expired stored URL falls back to server-side extraction from the original post; an expired direct URL can additionally trigger one automatic note refresh and archive retry before it fails.
 - Existing image archiving, image copy/save actions, video transcription, poster links, and transcript rendering continue unchanged.
 - The app does not introduce video playback, a video viewer, bulk video download, background OS downloads, or automatic archival of all videos.
 

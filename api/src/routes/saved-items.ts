@@ -3,8 +3,10 @@ import { z } from 'zod';
 import type { Database } from '../db.js';
 import { savedItems, idSchema, searchSchema } from '../saved-items/service.js';
 import { createFromLink } from '../saved-items/from-link.js';
+import { getVideoDownloadStatus, requestVideoDownload } from '../media/video-service.js';
 
 const params = z.object({ id: idSchema });
+const mediaParams = z.object({ id: idSchema, mediaId: z.string().min(1).max(256) });
 
 export async function savedItemRoutes(app: FastifyInstance, db: Database) {
   const items = savedItems(db);
@@ -30,6 +32,15 @@ export async function savedItemRoutes(app: FastifyInstance, db: Database) {
   app.patch('/saved-items/:id', async (request) => ({ item: await items.update(params.parse(request.params).id, request.body as Record<string, unknown>) }));
   app.patch('/saved-items/:id/archive', async (request) => ({ item: await items.archive(params.parse(request.params).id, z.object({ archived: z.boolean() }).strict().parse(request.body).archived) }));
   app.post('/saved-items/:id/process/retry', async (request) => ({ item: await items.retry(params.parse(request.params).id) }));
+  app.post('/saved-items/:id/media/:mediaId/download', async (request, reply) => {
+    const input = mediaParams.parse(request.params);
+    const download = await requestVideoDownload(db, input.id, input.mediaId);
+    return reply.code(download.status === 'pending' || download.status === 'downloading' ? 202 : 200).send({ download });
+  });
+  app.get('/saved-items/:id/media/:mediaId/download', async (request) => {
+    const input = mediaParams.parse(request.params);
+    return { download: await getVideoDownloadStatus(db, input.id, input.mediaId) };
+  });
   // The mobile API retains delete; MCP intentionally has no corresponding tool.
   app.delete('/saved-items/:id', async (request, reply) => {
     await items.remove(params.parse(request.params).id);

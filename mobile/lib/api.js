@@ -198,6 +198,23 @@ export async function retryProcessing(id) {
   return result.item;
 }
 
+export async function startVideoDownload(savedItemId, mediaId) {
+  return (
+    await client.request(
+      `/v1/saved-items/${encodeURIComponent(savedItemId)}/media/${encodeURIComponent(mediaId)}/download`,
+      { method: 'POST', body: '{}' },
+    )
+  ).download;
+}
+
+export async function getVideoDownloadStatus(savedItemId, mediaId) {
+  return (
+    await client.request(
+      `/v1/saved-items/${encodeURIComponent(savedItemId)}/media/${encodeURIComponent(mediaId)}/download`,
+    )
+  ).download;
+}
+
 export async function captureReddit(sourceUrl) {
   return client.request('/v1/reddit/capture', {
     method: 'POST',

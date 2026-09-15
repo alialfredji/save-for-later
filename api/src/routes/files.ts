@@ -5,7 +5,10 @@ import type { FastifyInstance } from 'fastify';
 import { ApiError } from '../errors.js';
 import { DownloadError, storeImage } from '../media/download.js';
 
-const contentTypes: Record<string, string> = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif' };
+const contentTypes: Record<string, string> = {
+  '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif',
+  '.mp4': 'video/mp4', '.m4v': 'video/x-m4v', '.mov': 'video/quicktime', '.webm': 'video/webm',
+};
 
 export async function fileRoutes(app: FastifyInstance, mediaRoot: string, maxImageBytes: number) {
   const root = await realpath(resolve(mediaRoot));

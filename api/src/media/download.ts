@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { promises as dns } from 'node:dns';
-import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { isIP, type LookupFunction } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileTypeFromBuffer } from 'file-type';
@@ -9,6 +9,9 @@ import { Agent, fetch } from 'undici';
 
 const extensions = new Map([
   ['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['image/gif', 'gif'], ['image/avif', 'avif'],
+]);
+const videoExtensions = new Map([
+  ['video/mp4', 'mp4'], ['video/x-m4v', 'm4v'], ['video/quicktime', 'mov'], ['video/webm', 'webm'],
 ]);
 
 export async function storeImage(data: Buffer, declaredType: string, mediaRoot: string) {
@@ -138,6 +141,105 @@ export async function downloadImage(sourceUrl: string, options: DownloadOptions)
       throw new DownloadError('INVALID_MEDIA_TYPE', 'Media is not an allowed image or its signature does not match', false);
     }
     return storeImage(data, normalizedType, options.mediaRoot);
+  }
+  throw new DownloadError('MEDIA_REDIRECT_LIMIT', 'Too many media redirects', false);
+}
+
+export async function storeVideo(
+  chunks: AsyncIterable<Uint8Array>,
+  declaredType: string | undefined,
+  options: Pick<DownloadOptions, 'mediaRoot' | 'maxBytes'>,
+) {
+  if (declaredType && declaredType !== 'application/octet-stream' && !videoExtensions.has(declaredType)) {
+    throw new DownloadError('INVALID_MEDIA_TYPE', 'Media is not an allowed video', false);
+  }
+  const temporary = join(options.mediaRoot, '.tmp', randomUUID());
+  await mkdir(dirname(temporary), { recursive: true });
+  let handle;
+  let moved = false;
+  try {
+    handle = await open(temporary, 'wx', 0o600);
+    const checksum = createHash('sha256');
+    const probeChunks: Buffer[] = [];
+    let probeBytes = 0;
+    let size = 0;
+    for await (const chunk of chunks) {
+      const bytes = Buffer.from(chunk);
+      size += bytes.length;
+      if (size > options.maxBytes) throw new DownloadError('MEDIA_TOO_LARGE', 'Video exceeds configured size limit', false);
+      checksum.update(bytes);
+      if (probeBytes < 4_100) {
+        const probe = bytes.subarray(0, 4_100 - probeBytes);
+        probeChunks.push(probe);
+        probeBytes += probe.length;
+      }
+      await handle.write(bytes);
+    }
+    await handle.close();
+    handle = undefined;
+    const detected = await fileTypeFromBuffer(Buffer.concat(probeChunks));
+    const extension = detected && videoExtensions.get(detected.mime);
+    if (!extension) throw new DownloadError('INVALID_MEDIA_TYPE', 'Video signature is not supported', false);
+    const digest = checksum.digest('hex');
+    const storagePath = `sha256/${digest.slice(0, 2)}/${digest}.${extension}`;
+    const destination = join(options.mediaRoot, storagePath);
+    await mkdir(dirname(destination), { recursive: true });
+    try { await rename(temporary, destination); }
+    catch (error: any) {
+      if (error?.code !== 'EEXIST') throw error;
+      await unlink(temporary);
+    }
+    moved = true;
+    return { storagePath, checksum: digest, contentType: detected.mime, bytes: size };
+  } finally {
+    await handle?.close().catch(() => undefined);
+    if (!moved) await unlink(temporary).catch(() => undefined);
+  }
+}
+
+export async function downloadVideo(sourceUrl: string, options: DownloadOptions) {
+  const maxRedirects = options.maxRedirects ?? 4;
+  const timeoutMs = options.timeoutMs ?? 60_000;
+  let current = sourceUrl;
+  for (let redirect = 0; redirect <= maxRedirects; redirect += 1) {
+    const { url, addresses } = await validateRemoteUrl(current);
+    const dispatcher = new Agent({ connect: { lookup: createPinnedLookup(addresses) } });
+    let response;
+    try {
+      response = await fetch(url, { dispatcher, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs), headers: { 'user-agent': 'save-for-later-media/1' } });
+    } catch (error) {
+      await dispatcher.close();
+      throw new DownloadError('MEDIA_DOWNLOAD_UNAVAILABLE', 'Video download failed', true, safeNetworkCauseCode(error));
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('location');
+      await response.body?.cancel();
+      await dispatcher.close();
+      if (!location) throw new DownloadError('MEDIA_REDIRECT_INVALID', 'Redirect has no location', false);
+      if (redirect === maxRedirects) throw new DownloadError('MEDIA_REDIRECT_LIMIT', 'Too many media redirects', false);
+      current = (await validateRedirectUrl(location, url)).url.toString();
+      continue;
+    }
+    if ([401, 403, 404, 410].includes(response.status)) {
+      await response.body?.cancel();
+      await dispatcher.close();
+      throw new DownloadError('MEDIA_SOURCE_EXPIRED', 'The stored video link expired', false, `HTTP_${response.status}`);
+    }
+    if (!response.ok || !response.body) {
+      await dispatcher.close();
+      throw new DownloadError('MEDIA_HTTP_ERROR', `Media server returned ${response.status}`, response.status >= 500 || response.status === 429);
+    }
+    const declaredLength = Number(response.headers.get('content-length') ?? '0');
+    if (declaredLength > options.maxBytes) {
+      await response.body.cancel(); await dispatcher.close();
+      throw new DownloadError('MEDIA_TOO_LARGE', 'Video exceeds configured size limit', false);
+    }
+    const declaredType = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
+    try {
+      return await storeVideo(response.body, declaredType, options);
+    } finally {
+      await dispatcher.close();
+    }
   }
   throw new DownloadError('MEDIA_REDIRECT_LIMIT', 'Too many media redirects', false);
 }

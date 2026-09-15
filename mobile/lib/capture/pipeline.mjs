@@ -474,11 +474,13 @@ export function retryCapturePayload(payload) {
   };
 }
 
-export async function refreshCaptureMedia(item) {
+export async function refreshCaptureMedia(item, options = {}) {
   const adapter = adapters.find(
     (candidate) => candidate.platform === item.platform,
   );
-  if (!adapter) return [];
-  const result = await adapter.enrich(item.sourceUrl);
+  const enrich =
+    adapter?.enrich || (item.platform === 'youtube' ? enrichYouTubeUrl : null);
+  if (!enrich) return [];
+  const result = await enrich(item.sourceUrl, options);
   return canonicalPayloadFromExtraction(result, item.payload).media || [];
 }

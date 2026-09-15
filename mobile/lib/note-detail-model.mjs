@@ -62,7 +62,38 @@ export function noteDetailModel(item) {
   const images = media.filter(
     (entry) => entry.type === 'image' || entry.type === 'gif',
   );
-  const video = media.find((entry) => entry.type === 'video');
+  const capturedVideos = media.filter((entry) => entry.type === 'video');
+  const legacyYouTubeThumbnail = media.find(
+    (entry) => entry.type === 'thumbnail',
+  );
+  const video =
+    capturedVideos[0] ||
+    (item.platform === 'youtube'
+      ? {
+          id: 'youtube-video',
+          type: 'video',
+          position: 0,
+          thumbnailSourceUrl: legacyYouTubeThumbnail?.sourceUrl,
+          thumbnailStoragePath: legacyYouTubeThumbnail?.storagePath,
+          width: legacyYouTubeThumbnail?.width,
+          height: legacyYouTubeThumbnail?.height,
+        }
+      : undefined);
+  const downloadablePlatforms = [
+    'youtube',
+    'instagram',
+    'tiktok',
+    'linkedin',
+    'threads',
+    'twitter',
+  ];
+  const videos = downloadablePlatforms.includes(item.platform)
+    ? capturedVideos.length
+      ? capturedVideos
+      : video
+        ? [video]
+        : []
+    : [];
   const thumbnail =
     video ||
     media.find((entry) => entry.type === 'thumbnail' || entry.type === 'gif');
@@ -155,6 +186,8 @@ export function noteDetailModel(item) {
     thumbnail,
     title,
     transcript: payload.transcript,
+    video,
+    videos,
   };
 }
 
