@@ -124,6 +124,7 @@ import {
 import { SourceIcon } from './source-icon';
 import { impactHaptic, selectionHaptic, successHaptic } from './lib/haptics';
 import { noteDetailMarkdown } from './lib/note-detail-markdown.mjs';
+import { matchesNoteQuery } from './lib/note-search.mjs';
 
 const Stack = createNativeStackNavigator();
 
@@ -442,6 +443,8 @@ function HomeScreen({
   const [listId, setListId] = useState('1');
   const [selectedTags, setSelectedTags] = useState([]);
   const [platform, setPlatform] = useState('all');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [picker, setPicker] = useState(null);
   const [movingItem, setMovingItem] = useState(null);
   const [feedback, setFeedback] = useState('');
@@ -458,7 +461,8 @@ function HomeScreen({
           (item.tags || []).some(
             (value) => value.toLowerCase() === tag.toLowerCase(),
           ),
-        )),
+        )) &&
+      matchesNoteQuery(item, searchQuery),
   );
   const toggleTag = (tag) =>
     setSelectedTags((current) =>
@@ -510,98 +514,173 @@ function HomeScreen({
       edges={['top', 'right', 'bottom', 'left']}
     >
       <View style={styles.homeHeader}>
-        <ScrollView
-          ref={filterScrollRef}
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.homeFilters}
-        >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`List filter: ${listId === 'all' ? 'All items' : listName}`}
-            onPress={() => setPicker('list')}
-            style={[styles.filterChip, styles.listFilterChip]}
-          >
-            <Text style={styles.filterText} numberOfLines={1}>
-              {listId === 'all' ? 'All items' : listName}
-            </Text>
-            <Ionicons
-              name="chevron-down"
-              size={13}
-              color={adaptiveColor('#777773')}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Filter by tags"
-            onPress={() => setPicker('tags')}
-            style={[
-              styles.filterChip,
-              selectedTags.length > 0 && styles.filterChipActive,
-            ]}
-          >
-            <Text style={styles.filterText}>
-              {selectedTags.length ? `Tags · ${selectedTags.length}` : 'Tags'}
-            </Text>
-            <Ionicons
-              name="chevron-down"
-              size={13}
-              color={adaptiveColor('#777773')}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Filter by platform"
-            onPress={() => setPicker('platform')}
-            style={[
-              styles.filterChip,
-              platform !== 'all' && styles.filterChipActive,
-            ]}
-          >
-            <Text style={styles.filterText}>
-              {platform === 'all' ? 'Platform' : platformLabel(platform)}
-            </Text>
-            <Ionicons
-              name="chevron-down"
-              size={13}
-              color={adaptiveColor('#777773')}
-            />
-          </Pressable>
-          {hasActiveFilters ? (
+        {searchOpen ? (
+          <>
+            <View style={styles.searchField}>
+              <Ionicons
+                color={adaptiveColor('#777773')}
+                name="search-outline"
+                size={18}
+              />
+              <TextInput
+                accessibilityLabel="Search notes"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoFocus
+                onChangeText={setSearchQuery}
+                onSubmitEditing={Keyboard.dismiss}
+                placeholder="Search notes"
+                placeholderTextColor={adaptiveColor('#8a8a86')}
+                returnKeyType="search"
+                selectionColor={adaptiveColor('#52524f')}
+                style={styles.searchInput}
+                value={searchQuery}
+              />
+              {searchQuery ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear search"
+                  hitSlop={8}
+                  onPress={() => setSearchQuery('')}
+                  style={styles.searchClearButton}
+                >
+                  <Ionicons
+                    color={adaptiveColor('#777773')}
+                    name="close-circle"
+                    size={19}
+                  />
+                </Pressable>
+              ) : null}
+            </View>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Clear all filters"
+              accessibilityLabel="Cancel search"
+              hitSlop={8}
               onPress={() => {
-                setListId('1');
-                setSelectedTags([]);
-                setPlatform('all');
-                filterScrollRef.current?.scrollTo({ x: 0, animated: true });
+                Keyboard.dismiss();
+                setSearchQuery('');
+                setSearchOpen(false);
               }}
-              style={styles.clearFilters}
+              style={styles.searchCancelButton}
             >
-              <Text style={styles.clearFiltersText}>Clear</Text>
+              <Text style={styles.searchCancelText}>Cancel</Text>
             </Pressable>
-          ) : null}
-        </ScrollView>
-        <View style={styles.detailActions}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Settings"
-            hitSlop={8}
-            onPress={onSettings}
-            style={({ pressed }) => [
-              styles.detailIconButton,
-              styles.homeSettingsButton,
-              pressed && styles.buttonPressed,
-            ]}
-          >
-            <Ionicons
-              color={adaptiveColor('#333330')}
-              name="settings-outline"
-              size={22}
-            />
-          </Pressable>
-        </View>
+          </>
+        ) : (
+          <>
+            <ScrollView
+              ref={filterScrollRef}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.homeFilters}
+            >
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`List filter: ${listId === 'all' ? 'All items' : listName}`}
+                onPress={() => setPicker('list')}
+                style={[styles.filterChip, styles.listFilterChip]}
+              >
+                <Text style={styles.filterText} numberOfLines={1}>
+                  {listId === 'all' ? 'All items' : listName}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={13}
+                  color={adaptiveColor('#777773')}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Filter by tags"
+                onPress={() => setPicker('tags')}
+                style={[
+                  styles.filterChip,
+                  selectedTags.length > 0 && styles.filterChipActive,
+                ]}
+              >
+                <Text style={styles.filterText}>
+                  {selectedTags.length
+                    ? `Tags · ${selectedTags.length}`
+                    : 'Tags'}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={13}
+                  color={adaptiveColor('#777773')}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Filter by platform"
+                onPress={() => setPicker('platform')}
+                style={[
+                  styles.filterChip,
+                  platform !== 'all' && styles.filterChipActive,
+                ]}
+              >
+                <Text style={styles.filterText}>
+                  {platform === 'all' ? 'Platform' : platformLabel(platform)}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={13}
+                  color={adaptiveColor('#777773')}
+                />
+              </Pressable>
+              {hasActiveFilters ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear all filters"
+                  onPress={() => {
+                    setListId('1');
+                    setSelectedTags([]);
+                    setPlatform('all');
+                    filterScrollRef.current?.scrollTo({ x: 0, animated: true });
+                  }}
+                  style={styles.clearFilters}
+                >
+                  <Text style={styles.clearFiltersText}>Clear</Text>
+                </Pressable>
+              ) : null}
+            </ScrollView>
+            <View style={styles.detailActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Search notes"
+                hitSlop={8}
+                onPress={() => setSearchOpen(true)}
+                style={({ pressed }) => [
+                  styles.detailIconButton,
+                  styles.homeHeaderIconButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={adaptiveColor('#333330')}
+                  name="search-outline"
+                  size={22}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Settings"
+                hitSlop={8}
+                onPress={onSettings}
+                style={({ pressed }) => [
+                  styles.detailIconButton,
+                  styles.homeHeaderIconButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={adaptiveColor('#333330')}
+                  name="settings-outline"
+                  size={22}
+                />
+              </Pressable>
+            </View>
+          </>
+        )}
       </View>
 
       {loading && items.length === 0 ? (
@@ -630,6 +709,10 @@ function HomeScreen({
           contentContainerStyle={
             visibleItems.length === 0 ? styles.emptyList : styles.list
           }
+          keyboardDismissMode={
+            Platform.OS === 'ios' ? 'interactive' : 'on-drag'
+          }
+          keyboardShouldPersistTaps="handled"
           refreshing={loading}
           onRefresh={onRefresh}
           ListEmptyComponent={
@@ -637,32 +720,38 @@ function HomeScreen({
               <Text style={styles.emptyTitle}>
                 {error
                   ? 'Could not load items'
-                  : items.length
-                    ? 'No matching items'
-                    : 'Nothing saved yet'}
+                  : searchQuery.trim()
+                    ? 'No notes found'
+                    : items.length
+                      ? 'No matching items'
+                      : 'Nothing saved yet'}
               </Text>
               <Text style={styles.emptyBody}>
                 {error ||
-                  (items.length
-                    ? 'Try a different filter.'
-                    : 'Tap + and start writing.')}
+                  (searchQuery.trim()
+                    ? 'Try another word or clear a filter.'
+                    : items.length
+                      ? 'Try a different filter.'
+                      : 'Tap + and start writing.')}
               </Text>
             </View>
           }
         />
       )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="Create note"
-        haptic="impact"
-        onPress={onAdd}
-        style={({ pressed }) => [
-          styles.addButton,
-          pressed && styles.buttonPressed,
-        ]}
-      >
-        <Ionicons color={adaptiveColor('#ffffff')} name="add" size={30} />
-      </Pressable>
+      {!searchOpen ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Create note"
+          haptic="impact"
+          onPress={onAdd}
+          style={({ pressed }) => [
+            styles.addButton,
+            pressed && styles.buttonPressed,
+          ]}
+        >
+          <Ionicons color={adaptiveColor('#ffffff')} name="add" size={30} />
+        </Pressable>
+      ) : null}
       {feedback ? (
         <View style={styles.homeFeedback}>
           <Text style={styles.homeFeedbackText}>{feedback}</Text>
@@ -2494,7 +2583,44 @@ const baseStyles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  homeSettingsButton: { width: 36 },
+  homeHeaderIconButton: { width: 36 },
+  searchField: {
+    flex: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: adaptiveColor('#d6d6d2'),
+    borderRadius: 8,
+    backgroundColor: adaptiveColor('#ffffff'),
+    paddingLeft: 10,
+    paddingRight: 4,
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 38,
+    color: adaptiveColor('#333330'),
+    fontSize: 15,
+    paddingVertical: 0,
+  },
+  searchClearButton: {
+    width: 32,
+    minHeight: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  searchCancelButton: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  searchCancelText: {
+    color: adaptiveColor('#52524f'),
+    fontSize: 14,
+    fontWeight: '600',
+  },
   filterChip: {
     minHeight: 34,
     maxWidth: 145,
