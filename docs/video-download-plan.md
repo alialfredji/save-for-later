@@ -18,7 +18,9 @@ Let a user download the video attached to a processed social note from the exist
 
 Use **Download video** as the single user-facing term. Video clipboard support is inconsistent, so a separate **Copy video** action is out of scope for this first version.
 
-UI reference: [`docs/screenshots/video-download-mockup.png`](screenshots/video-download-mockup.png). The mockup is directional; implementation should use the existing `NoteDetailScreen` components and design tokens rather than reproducing generated pixels.
+UI reference: [`docs/screenshots/video-download-mockup-current.png`](screenshots/video-download-mockup-current.png). This version follows the current dark, tabbed detail UI and bottom action bar. The mockup is directional; implementation should use the existing `NoteDetailScreen` components and design tokens rather than reproducing generated pixels.
+
+Implemented web UI: [`docs/screenshots/video-download-implemented-web.png`](screenshots/video-download-implemented-web.png).
 
 ## Backend
 

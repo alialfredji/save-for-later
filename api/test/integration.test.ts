@@ -27,15 +27,16 @@ before(async () => {
   const legacy = await db.query(`INSERT INTO saved_items (item_type, process_status, annotation, payload, tags, archived_at)
     VALUES ('note', 'complete', 'Legacy note', '{"schemaVersion":1}'::jsonb, ARRAY['Legacy'], now()) RETURNING id`);
   await db.query(await readFile(new URL('../migrations/011_lists_and_tags.sql', import.meta.url), 'utf8'));
+  await db.query(await readFile(new URL('../migrations/012_video_download.sql', import.meta.url), 'utf8'));
   const backfill = await db.query(`SELECT s.list_id, t.name FROM saved_items s
     JOIN saved_item_tags sit ON sit.saved_item_id = s.id JOIN tags t ON t.id = sit.tag_id WHERE s.id = $1`, [legacy.rows[0]!.id]);
   assert.equal(String(backfill.rows[0]?.list_id), '4');
   assert.equal(backfill.rows[0]?.name, 'Legacy');
   await db.query('DELETE FROM saved_items WHERE id = $1', [legacy.rows[0]!.id]);
   mediaRoot = await mkdtemp(join(tmpdir(), 'saved-media-'));
-  app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
+  app = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, mediaRoot, maxImageBytes: 1024, maxVideoBytes: 1024, mediaDownloadConcurrency: 1 }, db, logger: false });
   transcriptionApp = await buildApp({
-    config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, groqApiKey: 'server-secret', mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1 },
+    config: { host: '127.0.0.1', port: 3000, databaseUrl: url, apiToken: token, groqApiKey: 'server-secret', mediaRoot, maxImageBytes: 1024, maxVideoBytes: 1024, mediaDownloadConcurrency: 1 },
     db, logger: false,
     fetcher: async (_input, init) => {
       assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer server-secret');
@@ -158,7 +159,7 @@ integration('classifies social and generic links for background capture', async 
 
 integration('publishes remote MCP OAuth metadata and challenges missing tokens', async () => {
   const oauthApp = await buildApp({ config: { host: '127.0.0.1', port: 3000, databaseUrl: url!, apiToken: token,
-    mediaRoot, maxImageBytes: 1024, mediaDownloadConcurrency: 1,
+    mediaRoot, maxImageBytes: 1024, maxVideoBytes: 1024, mediaDownloadConcurrency: 1,
     mcpOAuth: { issuer: 'https://auth.example.test', resource: 'https://notes.example.test/mcp',
       jwksUri: 'https://auth.example.test/jwks', ownerSub: 'owner-1' } }, db, logger: false });
   try {
@@ -347,6 +348,33 @@ integration('serves only authenticated files inside MEDIA_ROOT', async () => {
   const traversal = await app.inject({ method: 'GET', url: '/v1/files/%2e%2e%2fetc%2fpasswd', headers: { authorization: `Bearer ${token}` } });
   assert.ok([400, 404].includes(traversal.statusCode));
   const unauthorized = await app.inject({ method: 'GET', url: '/v1/files/sha256/aa/aabb.jpg' }); assert.equal(unauthorized.statusCode, 401);
+});
+
+integration('queues and reports an on-demand saved video download', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  const created = await app.inject({
+    method: 'POST', url: '/v1/saved-items',
+    headers: { ...headers, 'idempotency-key': 'video-download-1' },
+    payload: {
+      itemType: 'social', platform: 'instagram', sourceUrl: 'https://www.instagram.com/p/example/',
+      processStatus: 'complete', payload: { schemaVersion: 1, media: [
+        { id: 'video-1', type: 'video', sourceUrl: 'https://cdn.example.com/video.mp4', position: 0 },
+      ] },
+    },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  const queued = await app.inject({ method: 'POST', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
+  assert.equal(queued.statusCode, 202, queued.body);
+  assert.equal(queued.json().download.status, 'pending');
+  const job = await db.query('SELECT role, field_path, source_url FROM media_download_jobs WHERE saved_item_id = $1', [id]);
+  assert.deepEqual(job.rows[0], { role: 'video', field_path: 'media.0.storagePath', source_url: 'https://cdn.example.com/video.mp4' });
+  const pending = await app.inject({ method: 'GET', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
+  assert.equal(pending.json().download.status, 'pending');
+  await db.query("UPDATE saved_items SET payload = jsonb_set(payload, '{media,0,storagePath}', to_jsonb('sha256/aa/video.mp4'::text), true) WHERE id = $1", [id]);
+  const complete = await app.inject({ method: 'GET', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
+  assert.deepEqual(complete.json().download, { status: 'complete', storagePath: 'sha256/aa/video.mp4' });
+  await app.inject({ method: 'DELETE', url: `/v1/saved-items/${id}`, headers });
 });
 
 integration('returns stable transcription unavailable error without a server key', async () => {

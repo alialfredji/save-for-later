@@ -117,7 +117,7 @@ test('retries a throttled feed before falling back to a preview', async () => {
 test('capture route requires bearer auth and returns a partial public preview', async () => {
   const app = await buildApp({
     config: { host: '127.0.0.1', port: 3000, databaseUrl: 'postgresql://unused/unused',
-      apiToken: 'a'.repeat(32), mediaRoot: '/tmp', maxImageBytes: 1024,
+      apiToken: 'a'.repeat(32), mediaRoot: '/tmp', maxImageBytes: 1024, maxVideoBytes: 1024,
       mediaDownloadConcurrency: 1 },
     db: {} as Database, logger: false,
     fetcher: async () => Response.json({ provider_name: 'reddit', title: 'Public title' }),
@@ -137,7 +137,7 @@ test('capture route requires bearer auth and returns a partial public preview', 
 test('accepts a burst of eight distinct Reddit links through the capture route', async () => {
   const app = await buildApp({
     config: { host: '127.0.0.1', port: 3000, databaseUrl: 'postgresql://unused/unused',
-      apiToken: 'a'.repeat(32), mediaRoot: '/tmp', maxImageBytes: 1024,
+      apiToken: 'a'.repeat(32), mediaRoot: '/tmp', maxImageBytes: 1024, maxVideoBytes: 1024,
       mediaDownloadConcurrency: 1 },
     db: {} as Database, logger: false,
     fetcher: async (url) => {

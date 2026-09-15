@@ -74,6 +74,7 @@ import {
   buildManualCapture,
   isPendingCaptureItem,
   retryCapturePayload,
+  refreshCaptureMedia,
   runCaptureEnrichment,
 } from './lib/capture/pipeline.mjs';
 import { buildShareCapture } from './lib/share-capture';
@@ -2298,6 +2299,45 @@ export default function App() {
     }
   };
 
+  const refreshVideoForDownload = async (item, mediaId) => {
+    const options =
+      Platform.OS === 'web'
+        ? {
+            fetch: fetchPublicCapture,
+            fetchImpl: fetchPublicCapture,
+            redditCapture: captureReddit,
+            ...(process.env.EXPO_PUBLIC_LOCAL_QA_TOKEN
+              ? { substackFetchImpl: fetchSubstackViaLocalQa }
+              : {}),
+          }
+        : { redditCapture: captureReddit };
+    const freshMedia = await refreshCaptureMedia(item, options);
+    const index = (item.payload?.media || []).findIndex(
+      (entry) => entry.id === mediaId,
+    );
+    const original = item.payload?.media?.[index];
+    const fresh =
+      freshMedia.find(
+        (entry) => entry.id === mediaId && entry.type === 'video',
+      ) ||
+      freshMedia.find(
+        (entry) =>
+          entry.type === 'video' && entry.position === original?.position,
+      );
+    if (index < 0 || original?.type !== 'video' || !fresh?.sourceUrl)
+      throw new Error(
+        'This platform did not provide a fresh downloadable video.',
+      );
+    const media = item.payload.media.map((entry, entryIndex) =>
+      entryIndex === index ? { ...entry, sourceUrl: fresh.sourceUrl } : entry,
+    );
+    const updatedItem = await updateSavedItem(item, {
+      payload: { ...item.payload, media },
+    });
+    replaceItem(updatedItem);
+    return updatedItem.payload.media[index];
+  };
+
   const deleteItem = (id) => {
     setItems((current) => current.filter((item) => item._localId !== id));
     setSelectedItemId(null);
@@ -2360,6 +2400,9 @@ export default function App() {
                         setScreen('editor');
                       }}
                       onRefetch={() => refetchPost(detailItem)}
+                      onRefreshVideo={(mediaId) =>
+                        refreshVideoForDownload(detailItem, mediaId)
+                      }
                       onRetryTranscript={() => retryTranscript(detailItem)}
                       onUpdate={replaceItem}
                     />

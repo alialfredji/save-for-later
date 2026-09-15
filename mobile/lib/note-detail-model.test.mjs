@@ -76,6 +76,27 @@ test('video poster respects measured media dimensions and platform fallback', ()
   assert.ok(Math.abs(portrait.width - 247.5) < 0.01);
 });
 
+test('exposes the downloadable video without changing poster selection', () => {
+  const model = noteDetailModel({
+    itemType: 'social',
+    platform: 'instagram',
+    payload: {
+      media: [
+        {
+          id: 'video-1',
+          type: 'video',
+          sourceUrl: 'https://cdn.example/video.mp4',
+          thumbnailSourceUrl: 'https://cdn.example/poster.jpg',
+          position: 0,
+        },
+      ],
+    },
+  });
+  assert.equal(model.video.id, 'video-1');
+  assert.equal(model.thumbnail, model.video);
+  assert.ok(model.tabs.includes('Video'));
+});
+
 test('YouTube thumbnail transcript still gets a Video tab', () => {
   const model = noteDetailModel({
     itemType: 'social',

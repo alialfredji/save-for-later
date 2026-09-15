@@ -1,9 +1,10 @@
 import type { Database } from '../db.js';
 import type { CanonicalPayload } from '../contracts/saved-item.js';
 import { collectMediaCandidates } from './candidates.js';
-import { DownloadError, downloadImage, type DownloadOptions } from './download.js';
+import { DownloadError, downloadImage, downloadVideo, type DownloadOptions } from './download.js';
 
-type Job = { id: string; saved_item_id: string; field_path: string; source_url: string; attempts: number };
+type Job = { id: string; saved_item_id: string; field_path: string; role: string; source_url: string; attempts: number };
+export type MediaWorkerOptions = Omit<DownloadOptions, 'maxBytes'> & { maxImageBytes: number; maxVideoBytes: number };
 
 type QueryExecutor = { query(text: string, values?: any[]): Promise<any> };
 
@@ -23,7 +24,7 @@ async function claimJob(db: Database): Promise<Job | null> {
   try {
     await client.query('BEGIN');
     const result = await client.query<Job>(
-      `SELECT id, saved_item_id, field_path, source_url, attempts FROM media_download_jobs
+      `SELECT id, saved_item_id, field_path, role, source_url, attempts FROM media_download_jobs
        WHERE status = 'pending' AND next_attempt_at <= now()
        ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`,
     );
@@ -36,11 +37,16 @@ async function claimJob(db: Database): Promise<Job | null> {
 
 function postgresPath(fieldPath: string) { return fieldPath.split('.').map((part) => /^\d+$/.test(part) ? Number(part) : part); }
 
-export async function processOneMediaJob(db: Database, options: DownloadOptions) {
+export async function processOneMediaJob(db: Database, options: MediaWorkerOptions) {
   const job = await claimJob(db);
   if (!job) return false;
   try {
-    const result = await downloadImage(job.source_url, options);
+    const downloadOptions = { mediaRoot: options.mediaRoot,
+      maxBytes: job.role === 'video' ? options.maxVideoBytes : options.maxImageBytes,
+      maxRedirects: options.maxRedirects, timeoutMs: options.timeoutMs };
+    const result = job.role === 'video'
+      ? await downloadVideo(job.source_url, downloadOptions)
+      : await downloadImage(job.source_url, downloadOptions);
     const client = await db.connect();
     try {
       await client.query('BEGIN');
@@ -75,7 +81,7 @@ export async function processOneMediaJob(db: Database, options: DownloadOptions)
   return true;
 }
 
-export function startMediaWorker(db: Database, options: DownloadOptions, concurrency: number) {
+export function startMediaWorker(db: Database, options: MediaWorkerOptions, concurrency: number) {
   let stopped = false;
   const recoverInterruptedJobs = db
     .query(

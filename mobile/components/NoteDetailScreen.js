@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
@@ -26,12 +26,19 @@ import {
   authenticatedFileSource,
   fileUrl,
   getApiConfig,
+  getVideoDownloadStatus,
+  startVideoDownload,
   webStoredImageUrl,
 } from '../lib/api';
 import { deleteSavedItem, updateSavedItem } from '../lib/local-first';
 import { copyNoteImage, saveNoteImages } from '../lib/note-image-actions';
+import { saveNoteVideo } from '../lib/note-video-actions';
 import { noteDetailModel, videoPosterSize } from '../lib/note-detail-model.mjs';
 import { noteDetailMarkdown } from '../lib/note-detail-markdown.mjs';
+import {
+  prepareVideoDownload,
+  VideoDownloadCancelledError,
+} from '../lib/video-download-flow.mjs';
 import { adaptiveColor, useThemedStyles } from '../lib/theme';
 import { SourceIcon } from '../source-icon';
 import { HapticPressable as Pressable } from './HapticPressable';
@@ -223,6 +230,7 @@ export default function NoteDetailScreen({
   onDelete,
   onEdit,
   onRefetch,
+  onRefreshVideo,
   onRetryTranscript,
   onUpdate,
 }) {
@@ -266,6 +274,8 @@ export default function NoteDetailScreen({
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(null);
   const [feedback, setFeedback] = useState('');
+  const [videoDownloadState, setVideoDownloadState] = useState('idle');
+  const videoDownloadRun = useRef(0);
   const [tagText, setTagText] = useState('');
   const [addingTag, setAddingTag] = useState(false);
   const [savingTag, setSavingTag] = useState(false);
@@ -284,6 +294,12 @@ export default function NoteDetailScreen({
     const timer = setTimeout(() => setFeedback(''), 1800);
     return () => clearTimeout(timer);
   }, [feedback]);
+
+  useEffect(() => {
+    return () => {
+      videoDownloadRun.current += 1;
+    };
+  }, []);
 
   const copyText = async (value, successMessage) => {
     try {
@@ -346,6 +362,42 @@ export default function NoteDetailScreen({
     } finally {
       setBusy(false);
       setProgress(null);
+    }
+  };
+
+  const downloadVideo = async () => {
+    if (!model.video || busy) return;
+    if (item.id == null) {
+      showError(
+        'Video not synced',
+        'This item must sync before its video can be downloaded.',
+      );
+      return;
+    }
+    setBusy(true);
+    const run = ++videoDownloadRun.current;
+    try {
+      const storedVideo = await prepareVideoDownload({
+        savedItemId: item.id,
+        video: model.video,
+        start: startVideoDownload,
+        status: getVideoDownloadStatus,
+        refresh: onRefreshVideo,
+        onState: setVideoDownloadState,
+        shouldContinue: () => videoDownloadRun.current === run,
+      });
+      setVideoDownloadState('downloading');
+      await saveNoteVideo(storedVideo, item.id);
+      successHaptic();
+      setFeedback('Video downloaded');
+    } catch (error) {
+      if (error instanceof VideoDownloadCancelledError) return;
+      showError('Could not download video', error.message);
+    } finally {
+      if (videoDownloadRun.current === run) {
+        setBusy(false);
+        setVideoDownloadState('idle');
+      }
     }
   };
 
@@ -738,6 +790,49 @@ export default function NoteDetailScreen({
                   />
                 )}
               </Pressable>
+            ) : null}
+            {model.video ? (
+              <View style={styles.videoDownloadRow}>
+                <Text style={styles.videoMeta}>
+                  Video
+                  {Number(model.video.durationSeconds) > 0
+                    ? ` · ${Math.floor(model.video.durationSeconds / 60)}:${String(Math.floor(model.video.durationSeconds % 60)).padStart(2, '0')}`
+                    : ''}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={downloadVideo}
+                  style={({ pressed }) => [
+                    styles.videoDownloadButton,
+                    pressed && styles.pressed,
+                    busy && styles.retryActionDisabled,
+                  ]}
+                >
+                  {videoDownloadState === 'preparing' ||
+                  videoDownloadState === 'refreshing' ? (
+                    <ActivityIndicator
+                      color={adaptiveColor('#171715')}
+                      size="small"
+                    />
+                  ) : (
+                    <Ionicons
+                      color={adaptiveColor('#171715')}
+                      name="download-outline"
+                      size={18}
+                    />
+                  )}
+                  <Text style={styles.videoDownloadText}>
+                    {videoDownloadState === 'refreshing'
+                      ? 'Refreshing video link…'
+                      : videoDownloadState === 'preparing'
+                        ? 'Preparing video…'
+                        : videoDownloadState === 'downloading'
+                          ? 'Downloading…'
+                          : 'Download video'}
+                  </Text>
+                </Pressable>
+              </View>
             ) : null}
             {transcript ? (
               <View style={styles.transcriptArea}>
@@ -1346,6 +1441,29 @@ const baseStyles = StyleSheet.create({
   videoThumb: { marginBottom: 18, alignItems: 'center' },
   videoImage: { borderRadius: 14 },
   videoPlaceholder: { backgroundColor: adaptiveColor('#ecece9') },
+  videoDownloadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+    marginBottom: 22,
+  },
+  videoMeta: { color: COLORS.muted, fontSize: 13 },
+  videoDownloadButton: {
+    minHeight: 42,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    backgroundColor: adaptiveColor('#f4f3ef'),
+  },
+  videoDownloadText: {
+    color: adaptiveColor('#171715'),
+    fontSize: 14,
+    fontWeight: '700',
+  },
   videoEmptyTranscript: { color: COLORS.muted, fontSize: 14, marginTop: 3 },
   transcriptArea: { marginTop: 5 },
   retryAction: {

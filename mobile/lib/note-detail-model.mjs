@@ -155,6 +155,7 @@ export function noteDetailModel(item) {
     thumbnail,
     title,
     transcript: payload.transcript,
+    video,
   };
 }
 

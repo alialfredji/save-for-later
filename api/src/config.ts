@@ -17,6 +17,7 @@ const envSchema = z.object({
   ),
   MEDIA_ROOT: z.string().min(1).default('./media'),
   MAX_IMAGE_BYTES: z.coerce.number().int().positive().default(20 * 1024 * 1024),
+  MAX_VIDEO_BYTES: z.coerce.number().int().positive().default(1024 * 1024 * 1024),
   MEDIA_DOWNLOAD_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
   WEB_ORIGIN: z.preprocess((value) => value === '' ? undefined : value, z.string().url().optional()),
 });
@@ -31,6 +32,7 @@ export type Config = {
   groqApiKey?: string;
   mediaRoot: string;
   maxImageBytes: number;
+  maxVideoBytes: number;
   mediaDownloadConcurrency: number;
   webOrigin?: string;
 };
@@ -52,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ...(value.GROQ_API_KEY ? { groqApiKey: value.GROQ_API_KEY } : {}),
     mediaRoot: resolve(value.MEDIA_ROOT),
     maxImageBytes: value.MAX_IMAGE_BYTES,
+    maxVideoBytes: value.MAX_VIDEO_BYTES,
     mediaDownloadConcurrency: value.MEDIA_DOWNLOAD_CONCURRENCY,
     ...(value.WEB_ORIGIN ? { webOrigin: value.WEB_ORIGIN } : {}),
   };

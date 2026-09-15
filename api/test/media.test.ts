@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { collectMediaCandidates } from '../src/media/candidates.js';
-import { DownloadError, createPinnedLookup, safeNetworkCauseCode, validateRedirectUrl, validateRemoteUrl } from '../src/media/download.js';
+import { DownloadError, createPinnedLookup, safeNetworkCauseCode, storeVideo, validateRedirectUrl, validateRemoteUrl } from '../src/media/download.js';
 import { enqueueMediaJobs } from '../src/media/worker.js';
 
 test('collects only canonical images, thumbnails, and avatars needing storage', () => {
@@ -75,3 +78,36 @@ for (const unsafe of ['file:///etc/passwd', 'http://user:pass@example.com/a.jpg'
     await assert.rejects(validateRemoteUrl(unsafe), (error) => error instanceof DownloadError && error.code.startsWith('UNSAFE_'));
   });
 }
+
+const mp4 = Buffer.from('000000186674797069736f6d0000020069736f6d69736f32', 'hex');
+
+async function* chunks(data: Buffer) {
+  yield data.subarray(0, 8);
+  yield data.subarray(8);
+}
+
+test('streams a signature-verified video into content-addressed storage', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-'));
+  try {
+    const first = await storeVideo(chunks(mp4), 'video/mp4', { mediaRoot: root, maxBytes: 1024 });
+    const second = await storeVideo(chunks(mp4), 'application/octet-stream', { mediaRoot: root, maxBytes: 1024 });
+    assert.equal(first.storagePath, second.storagePath);
+    assert.match(first.storagePath, /^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.mp4$/);
+    assert.deepEqual(await readFile(join(root, first.storagePath)), mp4);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects oversized or invalid video bytes and removes temporary files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-'));
+  try {
+    await assert.rejects(storeVideo(chunks(mp4), 'video/mp4', { mediaRoot: root, maxBytes: 8 }),
+      (error) => error instanceof DownloadError && error.code === 'MEDIA_TOO_LARGE');
+    await assert.rejects(storeVideo(chunks(Buffer.from('not-video')), 'video/mp4', { mediaRoot: root, maxBytes: 1024 }),
+      (error) => error instanceof DownloadError && error.code === 'INVALID_MEDIA_TYPE');
+    assert.deepEqual(await readdir(join(root, '.tmp')), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
