@@ -77,7 +77,7 @@ export async function extractPlatformVideo(pageUrl: string, options: VideoExtrac
   const outputTemplate = join(temporaryDirectory, 'video.%(ext)s');
   const args = [
     '--ignore-config', '--quiet', '--no-warnings', '--no-progress',
-    '--max-downloads', '1', '--max-filesize', String(options.maxBytes),
+    '--max-filesize', String(options.maxBytes), '--js-runtimes', 'node',
     '--format', 'bestvideo*+bestaudio/best',
     '--merge-output-format', 'mp4', '--remux-video', 'mp4',
     '--output', outputTemplate, '--print', 'after_move:filepath',

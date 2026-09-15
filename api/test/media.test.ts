@@ -123,6 +123,8 @@ test('extracts a social video into verified storage with bounded safe arguments'
       run: async (command, args) => {
         assert.equal(command, 'yt-dlp');
         assert.ok(args.includes('--ignore-config'));
+        assert.deepEqual(args.slice(args.indexOf('--js-runtimes'), args.indexOf('--js-runtimes') + 2), ['--js-runtimes', 'node']);
+        assert.equal(args.includes('--max-downloads'), false);
         assert.ok(args.includes('--no-playlist'));
         assert.ok(args.includes('https://www.youtube.com/shorts/video123'));
         const output = args[args.indexOf('--output') + 1]!;

@@ -395,8 +395,8 @@ integration('creates and queues a video entry for an existing YouTube Short', as
   const queued = await app.inject({ method: 'POST', url: `/v1/saved-items/${id}/media/youtube-video/download`, headers });
   assert.equal(queued.statusCode, 202, queued.body);
   const item = await db.query("SELECT payload FROM saved_items WHERE id = $1", [id]);
-  assert.equal(item.rows[0].payload.media[1].id, 'youtube-video');
-  assert.equal(item.rows[0].payload.media[1].type, 'video');
+  assert.equal(item.rows[0]!.payload.media[1]!.id, 'youtube-video');
+  assert.equal(item.rows[0]!.payload.media[1]!.type, 'video');
   const job = await db.query("SELECT role, field_path, source_url FROM media_download_jobs WHERE saved_item_id = $1 AND role = 'video'", [id]);
   assert.deepEqual(job.rows[0], { role: 'video', field_path: 'media.1.storagePath', source_url: sourceUrl });
   await app.inject({ method: 'DELETE', url: `/v1/saved-items/${id}`, headers });
