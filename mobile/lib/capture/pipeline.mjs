@@ -478,7 +478,8 @@ export async function refreshCaptureMedia(item, options = {}) {
   const adapter = adapters.find(
     (candidate) => candidate.platform === item.platform,
   );
-  const enrich = adapter?.enrich || (item.platform === 'youtube' ? enrichYouTubeUrl : null);
+  const enrich =
+    adapter?.enrich || (item.platform === 'youtube' ? enrichYouTubeUrl : null);
   if (!enrich) return [];
   const result = await enrich(item.sourceUrl, options);
   return canonicalPayloadFromExtraction(result, item.payload).media || [];

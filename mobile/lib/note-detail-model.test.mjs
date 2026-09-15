@@ -93,7 +93,10 @@ test('exposes the downloadable video without changing poster selection', () => {
     },
   });
   assert.equal(model.video.id, 'video-1');
-  assert.deepEqual(model.videos.map((video) => video.id), ['video-1']);
+  assert.deepEqual(
+    model.videos.map((video) => video.id),
+    ['video-1'],
+  );
   assert.equal(model.thumbnail, model.video);
   assert.ok(model.tabs.includes('Video'));
 });
@@ -115,24 +118,51 @@ test('YouTube thumbnail transcript still gets a Video tab', () => {
   });
   assert.ok(model.tabs.includes('Video'));
   assert.equal(model.video.id, 'youtube-video');
-  assert.equal(model.thumbnail.thumbnailSourceUrl, 'https://example.com/poster.jpg');
-  assert.deepEqual(model.videos.map((video) => video.id), ['youtube-video']);
+  assert.equal(
+    model.thumbnail.thumbnailSourceUrl,
+    'https://example.com/poster.jpg',
+  );
+  assert.deepEqual(
+    model.videos.map((video) => video.id),
+    ['youtube-video'],
+  );
   assert.ok(!model.tabs.includes('Images'));
 });
 
 test('every supported top-level video is downloadable while excluded platforms stay read-only', () => {
   const payload = {
     media: [
-      { id: 'video-1', type: 'video', sourceUrl: 'https://cdn.example/1.mp4', position: 0 },
-      { id: 'video-2', type: 'video', sourceUrl: 'https://cdn.example/2.mp4', position: 1 },
+      {
+        id: 'video-1',
+        type: 'video',
+        sourceUrl: 'https://cdn.example/1.mp4',
+        position: 0,
+      },
+      {
+        id: 'video-2',
+        type: 'video',
+        sourceUrl: 'https://cdn.example/2.mp4',
+        position: 1,
+      },
     ],
   };
   assert.deepEqual(
-    noteDetailModel({ itemType: 'social', platform: 'threads', payload }).videos.map((video) => video.id),
+    noteDetailModel({
+      itemType: 'social',
+      platform: 'threads',
+      payload,
+    }).videos.map((video) => video.id),
     ['video-1', 'video-2'],
   );
-  assert.deepEqual(noteDetailModel({ itemType: 'social', platform: 'substack', payload }).videos, []);
-  assert.deepEqual(noteDetailModel({ itemType: 'social', platform: 'reddit', payload }).videos, []);
+  assert.deepEqual(
+    noteDetailModel({ itemType: 'social', platform: 'substack', payload })
+      .videos,
+    [],
+  );
+  assert.deepEqual(
+    noteDetailModel({ itemType: 'social', platform: 'reddit', payload }).videos,
+    [],
+  );
 });
 
 test('nested article images stay with Article and do not create source Images tab', () => {
