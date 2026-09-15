@@ -115,6 +115,10 @@ test('extracts video metadata and timestamped captions', async () => {
   assert.equal(result.content.stats.views, 4567);
   assert.equal(result.content.stats.likes, 28001);
   assert.equal(result.media.length, 1);
+  assert.equal(result.media[0].id, 'youtube-video');
+  assert.equal(result.media[0].kind, 'video');
+  assert.equal(result.media[0].remoteUrl, undefined);
+  assert.match(result.media[0].thumbnailUrl, /^https:\/\/i\.ytimg\.com\//);
   assert.equal(result.transcript.state, 'complete');
   assert.equal(result.transcript.text, 'Hello & welcome. More context.');
   assert.deepEqual(result.chapters, [

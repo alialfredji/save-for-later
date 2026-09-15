@@ -2,9 +2,15 @@ import type { Database } from '../db.js';
 import type { CanonicalPayload } from '../contracts/saved-item.js';
 import { collectMediaCandidates } from './candidates.js';
 import { DownloadError, downloadImage, downloadVideo, type DownloadOptions } from './download.js';
+import { extractPlatformVideo } from './video-extractor.js';
 
-type Job = { id: string; saved_item_id: string; field_path: string; role: string; source_url: string; attempts: number };
-export type MediaWorkerOptions = Omit<DownloadOptions, 'maxBytes'> & { maxImageBytes: number; maxVideoBytes: number };
+export type MediaJob = { id: string; saved_item_id: string; field_path: string; role: string; source_url: string; attempts: number; platform: string | null; page_url: string | null };
+export type MediaWorkerOptions = Omit<DownloadOptions, 'maxBytes'> & {
+  maxImageBytes: number;
+  maxVideoBytes: number;
+  downloadDirectVideo?: typeof downloadVideo;
+  extractVideo?: typeof extractPlatformVideo;
+};
 
 type QueryExecutor = { query(text: string, values?: any[]): Promise<any> };
 
@@ -19,14 +25,16 @@ export async function enqueueMediaJobs(db: QueryExecutor, savedItemId: string, p
   }
 }
 
-async function claimJob(db: Database): Promise<Job | null> {
+async function claimJob(db: Database): Promise<MediaJob | null> {
   const client = await db.connect();
   try {
     await client.query('BEGIN');
-    const result = await client.query<Job>(
-      `SELECT id, saved_item_id, field_path, role, source_url, attempts FROM media_download_jobs
-       WHERE status = 'pending' AND next_attempt_at <= now()
-       ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1`,
+    const result = await client.query<MediaJob>(
+      `SELECT j.id, j.saved_item_id, j.field_path, j.role, j.source_url, j.attempts,
+              s.platform, s.source_url AS page_url
+       FROM media_download_jobs j JOIN saved_items s ON s.id = j.saved_item_id
+       WHERE j.status = 'pending' AND j.next_attempt_at <= now()
+       ORDER BY j.created_at FOR UPDATE OF j SKIP LOCKED LIMIT 1`,
     );
     const job = result.rows[0];
     if (job) await client.query("UPDATE media_download_jobs SET status = 'downloading', attempts = attempts + 1, updated_at = now() WHERE id = $1", [job.id]);
@@ -37,6 +45,32 @@ async function claimJob(db: Database): Promise<Job | null> {
 
 function postgresPath(fieldPath: string) { return fieldPath.split('.').map((part) => /^\d+$/.test(part) ? Number(part) : part); }
 
+export async function downloadJobVideo(job: MediaJob, options: MediaWorkerOptions) {
+  const downloadOptions = {
+    mediaRoot: options.mediaRoot, maxBytes: options.maxVideoBytes,
+    maxRedirects: options.maxRedirects, timeoutMs: options.timeoutMs,
+  };
+  let directError: unknown;
+  if (job.source_url !== job.page_url) {
+    try { return await (options.downloadDirectVideo ?? downloadVideo)(job.source_url, downloadOptions); }
+    catch (error) { directError = error; }
+  }
+  if (job.platform && job.page_url) {
+    try {
+      const position = Number(job.field_path.split('.')[1] ?? 0);
+      return await (options.extractVideo ?? extractPlatformVideo)(job.page_url, {
+        ...downloadOptions, platform: job.platform,
+        position: Number.isInteger(position) ? position : 0,
+      });
+    } catch (error) {
+      if (directError instanceof DownloadError && directError.code === 'MEDIA_SOURCE_EXPIRED') throw directError;
+      throw error;
+    }
+  }
+  if (directError) throw directError;
+  return await (options.downloadDirectVideo ?? downloadVideo)(job.source_url, downloadOptions);
+}
+
 export async function processOneMediaJob(db: Database, options: MediaWorkerOptions) {
   const job = await claimJob(db);
   if (!job) return false;
@@ -45,7 +79,7 @@ export async function processOneMediaJob(db: Database, options: MediaWorkerOptio
       maxBytes: job.role === 'video' ? options.maxVideoBytes : options.maxImageBytes,
       maxRedirects: options.maxRedirects, timeoutMs: options.timeoutMs };
     const result = job.role === 'video'
-      ? await downloadVideo(job.source_url, downloadOptions)
+      ? await downloadJobVideo(job, options)
       : await downloadImage(job.source_url, downloadOptions);
     const client = await db.connect();
     try {

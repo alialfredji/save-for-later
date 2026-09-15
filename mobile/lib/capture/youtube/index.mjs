@@ -518,7 +518,16 @@ function videoFromPlayer(player, identity) {
         likes: count(microformat.likeCount),
       },
     },
-    media: thumbnail ? [{ kind: 'thumbnail', position: 0, ...thumbnail }] : [],
+    media: [{
+      id: 'youtube-video',
+      kind: 'video',
+      position: 0,
+      ...(thumbnail ? {
+        thumbnailUrl: thumbnail.remoteUrl,
+        width: thumbnail.width,
+        height: thumbnail.height,
+      } : {}),
+    }],
     relations: [],
     transcript: {
       state: 'pending',

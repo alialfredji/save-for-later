@@ -367,13 +367,38 @@ integration('queues and reports an on-demand saved video download', async () => 
   const queued = await app.inject({ method: 'POST', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
   assert.equal(queued.statusCode, 202, queued.body);
   assert.equal(queued.json().download.status, 'pending');
-  const job = await db.query('SELECT role, field_path, source_url FROM media_download_jobs WHERE saved_item_id = $1', [id]);
+  const job = await db.query("SELECT role, field_path, source_url FROM media_download_jobs WHERE saved_item_id = $1 AND role = 'video'", [id]);
   assert.deepEqual(job.rows[0], { role: 'video', field_path: 'media.0.storagePath', source_url: 'https://cdn.example.com/video.mp4' });
   const pending = await app.inject({ method: 'GET', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
   assert.equal(pending.json().download.status, 'pending');
   await db.query("UPDATE saved_items SET payload = jsonb_set(payload, '{media,0,storagePath}', to_jsonb('sha256/aa/video.mp4'::text), true) WHERE id = $1", [id]);
   const complete = await app.inject({ method: 'GET', url: `/v1/saved-items/${id}/media/video-1/download`, headers });
   assert.deepEqual(complete.json().download, { status: 'complete', storagePath: 'sha256/aa/video.mp4' });
+  await app.inject({ method: 'DELETE', url: `/v1/saved-items/${id}`, headers });
+});
+
+integration('creates and queues a video entry for an existing YouTube Short', async () => {
+  const headers = { authorization: `Bearer ${token}` };
+  const sourceUrl = 'https://www.youtube.com/shorts/video123';
+  const created = await app.inject({
+    method: 'POST', url: '/v1/saved-items',
+    headers: { ...headers, 'idempotency-key': 'youtube-video-download-1' },
+    payload: {
+      itemType: 'social', platform: 'youtube', sourceUrl,
+      processStatus: 'complete', payload: { schemaVersion: 1, media: [
+        { id: 'thumbnail-1', type: 'thumbnail', sourceUrl: 'https://i.ytimg.com/example.jpg', position: 0 },
+      ] },
+    },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const id = created.json().item.id;
+  const queued = await app.inject({ method: 'POST', url: `/v1/saved-items/${id}/media/youtube-video/download`, headers });
+  assert.equal(queued.statusCode, 202, queued.body);
+  const item = await db.query("SELECT payload FROM saved_items WHERE id = $1", [id]);
+  assert.equal(item.rows[0].payload.media[1].id, 'youtube-video');
+  assert.equal(item.rows[0].payload.media[1].type, 'video');
+  const job = await db.query("SELECT role, field_path, source_url FROM media_download_jobs WHERE saved_item_id = $1 AND role = 'video'", [id]);
+  assert.deepEqual(job.rows[0], { role: 'video', field_path: 'media.1.storagePath', source_url: sourceUrl });
   await app.inject({ method: 'DELETE', url: `/v1/saved-items/${id}`, headers });
 });
 

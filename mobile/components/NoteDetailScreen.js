@@ -275,6 +275,7 @@ export default function NoteDetailScreen({
   const [progress, setProgress] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [videoDownloadState, setVideoDownloadState] = useState('idle');
+  const [videoDownloadId, setVideoDownloadId] = useState(null);
   const videoDownloadRun = useRef(0);
   const [tagText, setTagText] = useState('');
   const [addingTag, setAddingTag] = useState(false);
@@ -365,8 +366,8 @@ export default function NoteDetailScreen({
     }
   };
 
-  const downloadVideo = async () => {
-    if (!model.video || busy) return;
+  const downloadVideo = async (video) => {
+    if (!video || busy) return;
     if (item.id == null) {
       showError(
         'Video not synced',
@@ -375,11 +376,12 @@ export default function NoteDetailScreen({
       return;
     }
     setBusy(true);
+    setVideoDownloadId(video.id);
     const run = ++videoDownloadRun.current;
     try {
       const storedVideo = await prepareVideoDownload({
         savedItemId: item.id,
-        video: model.video,
+        video,
         start: startVideoDownload,
         status: getVideoDownloadStatus,
         refresh: onRefreshVideo,
@@ -397,6 +399,7 @@ export default function NoteDetailScreen({
       if (videoDownloadRun.current === run) {
         setBusy(false);
         setVideoDownloadState('idle');
+        setVideoDownloadId(null);
       }
     }
   };
@@ -791,26 +794,27 @@ export default function NoteDetailScreen({
                 )}
               </Pressable>
             ) : null}
-            {model.video ? (
-              <View style={styles.videoDownloadRow}>
+            {model.videos.map((video, index) => (
+              <View key={video.id} style={styles.videoDownloadRow}>
                 <Text style={styles.videoMeta}>
-                  Video
-                  {Number(model.video.durationSeconds) > 0
-                    ? ` · ${Math.floor(model.video.durationSeconds / 60)}:${String(Math.floor(model.video.durationSeconds % 60)).padStart(2, '0')}`
+                  {model.videos.length > 1 ? `Video ${index + 1}` : 'Video'}
+                  {Number(video.durationSeconds) > 0
+                    ? ` · ${Math.floor(video.durationSeconds / 60)}:${String(Math.floor(video.durationSeconds % 60)).padStart(2, '0')}`
                     : ''}
                 </Text>
                 <Pressable
                   accessibilityRole="button"
                   disabled={busy}
-                  onPress={downloadVideo}
+                  onPress={() => downloadVideo(video)}
                   style={({ pressed }) => [
                     styles.videoDownloadButton,
                     pressed && styles.pressed,
                     busy && styles.retryActionDisabled,
                   ]}
                 >
-                  {videoDownloadState === 'preparing' ||
-                  videoDownloadState === 'refreshing' ? (
+                  {videoDownloadId === video.id &&
+                  (videoDownloadState === 'preparing' ||
+                    videoDownloadState === 'refreshing') ? (
                     <ActivityIndicator
                       color={adaptiveColor('#171715')}
                       size="small"
@@ -823,17 +827,22 @@ export default function NoteDetailScreen({
                     />
                   )}
                   <Text style={styles.videoDownloadText}>
-                    {videoDownloadState === 'refreshing'
+                    {videoDownloadId === video.id &&
+                    videoDownloadState === 'refreshing'
                       ? 'Refreshing video link…'
-                      : videoDownloadState === 'preparing'
+                      : videoDownloadId === video.id &&
+                          videoDownloadState === 'preparing'
                         ? 'Preparing video…'
-                        : videoDownloadState === 'downloading'
+                        : videoDownloadId === video.id &&
+                            videoDownloadState === 'downloading'
                           ? 'Downloading…'
-                          : 'Download video'}
+                          : model.videos.length > 1
+                            ? `Download video ${index + 1}`
+                            : 'Download video'}
                   </Text>
                 </Pressable>
               </View>
-            ) : null}
+            ))}
             {transcript ? (
               <View style={styles.transcriptArea}>
                 <View style={styles.sectionBar}>
