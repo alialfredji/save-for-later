@@ -1,5 +1,5 @@
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { FastifyBaseLogger, FastifyInstance } from 'fastify';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -15,6 +15,9 @@ import { DownloadError, storeImage } from './media/download.js';
 import { cropFullImage, type CropImageType } from './media/crop.js';
 
 const imagePath = /^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}\.(jpg|png|webp|gif|avif)$/;
+const imageMimeTypes = {
+  jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif',
+} as const;
 const tagsSchema = z.array(z.string()).max(100).optional();
 
 function normalizeTags(input: string[] | undefined) {
@@ -28,7 +31,7 @@ function normalizeTags(input: string[] | undefined) {
   });
 }
 
-async function validateImage(path: string, root: string) {
+async function resolveImage(path: string, root: string) {
   if (!imagePath.test(path)) throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid uploaded image reference');
   const actualRoot = await realpath(root);
   const actual = await realpath(join(root, path)).catch(() => { throw new ApiError(400, 'VALIDATION_ERROR', 'Uploaded image was not found'); });
@@ -36,13 +39,39 @@ async function validateImage(path: string, root: string) {
   if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || !(await stat(actual)).isFile()) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Invalid uploaded image reference');
   }
+  return actual;
+}
+
+async function validateImage(path: string, root: string) {
+  await resolveImage(path, root);
+}
+
+function noteImagePaths(value: unknown, paths = new Set<string>()): Set<string> {
+  if (Array.isArray(value)) {
+    for (const entry of value) noteImagePaths(entry, paths);
+    return paths;
+  }
+  if (!value || typeof value !== 'object') return paths;
+  for (const [key, entry] of Object.entries(value)) {
+    if ((key === 'storagePath' || key === 'thumbnailStoragePath') && typeof entry === 'string' && imagePath.test(entry)) {
+      paths.add(entry);
+    } else {
+      noteImagePaths(entry, paths);
+    }
+  }
+  return paths;
+}
+
+function imageMimeType(path: string) {
+  const extension = path.slice(path.lastIndexOf('.') + 1) as keyof typeof imageMimeTypes;
+  return imageMimeTypes[extension];
 }
 
 function result(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] };
 }
 
-function imageResult(data: Buffer, mimeType: CropImageType) {
+function imageResult(data: Buffer, mimeType: CropImageType | 'image/gif' | 'image/avif') {
   return { content: [{ type: 'image' as const, data: data.toString('base64'), mimeType }] };
 }
 
@@ -145,6 +174,28 @@ function registerTools(server: McpServer, db: Database, config: Config, log: Fas
     });
   tool('get_note', 'Read one complete saved item by stable ID.', { id: idSchema }, true,
     async ({ id }) => ({ item: await items.get(id) }));
+  server.registerTool('get_note_image', {
+    description: 'Fetch one stored image referenced by a saved item. Call get_note first to find its image storagePath.',
+    inputSchema: z.object({ id: idSchema, path: z.string().max(1024) }),
+    ...(config.mcpOAuth ? { _meta: { securitySchemes: [{ type: 'oauth2' as const, scopes: ['notes:read'] }] } } : {}),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
+  }, async (args) => {
+    const start = Date.now();
+    try {
+      if (!scopes.has('notes:read')) throw new ApiError(403, 'INSUFFICIENT_SCOPE', 'This tool requires additional permissions');
+      const { id, path } = z.object({ id: idSchema, path: z.string().max(1024) }).parse(args);
+      const item = await items.get(id);
+      if (!noteImagePaths(item.payload).has(path)) throw new ApiError(404, 'NOT_FOUND', 'Image is not attached to this saved item');
+      const data = await readFile(await resolveImage(path, config.mediaRoot));
+      if (data.length > config.maxImageBytes) throw new ApiError(400, 'VALIDATION_ERROR', 'Image exceeds the configured size limit');
+      log.info({ tool: 'get_note_image', durationMs: Date.now() - start, resultCode: 'OK' }, 'MCP tool');
+      return imageResult(data, imageMimeType(path));
+    } catch (error) {
+      log.info({ tool: 'get_note_image', durationMs: Date.now() - start,
+        resultCode: error instanceof ApiError ? error.code : error instanceof ZodError ? 'VALIDATION_ERROR' : 'PROCESSING_FAILED' }, 'MCP tool');
+      return asToolError(error);
+    }
+  });
   tool('get_raw_extractions', 'Read bounded source capture data for one saved item.',
     { id: idSchema, captureId: z.string().max(200).optional() }, true, async ({ id, captureId }) => {
       await items.get(id);

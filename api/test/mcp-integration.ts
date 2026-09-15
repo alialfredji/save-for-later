@@ -12,7 +12,7 @@ const client = new Client({ name: 'mcp-integration', version: '1.0.0' });
 await client.connect(new StreamableHTTPClientTransport(url, { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
 try {
   const tools = (await client.listTools()).tools.map(tool => tool.name);
-  assert.deepEqual(tools.sort(), ['create_note', 'create_note_from_link', 'crop_image', 'get_note', 'get_raw_extractions',
+  assert.deepEqual(tools.sort(), ['create_note', 'create_note_from_link', 'crop_image', 'get_note', 'get_note_image', 'get_raw_extractions',
     'list_note_lists', 'retry_note_processing', 'search_notes', 'set_note_archived', 'update_note', 'upload_note_image'].sort());
   assert.ok(!tools.includes('delete_note'));
   const call = async (name: string, args: Record<string, unknown>) => {
@@ -38,10 +38,17 @@ try {
   assert.equal(fetched.item.listId, readingList.id);
   assert.equal(fetched.item.payload.media[0].storagePath, image.image.storagePath);
   assert.equal(fetched.item.payload.media[0].type, 'image');
+  const fetchedImage = await client.callTool({ name: 'get_note_image', arguments: { id, path: image.image.storagePath } });
+  assert.equal(fetchedImage.isError, false);
+  assert.deepEqual((fetchedImage.content as { type: string; mimeType?: string; data?: string }[])[0], {
+    type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2XcAAAAASUVORK5CYII=',
+  });
   const imageOnly = await call('create_note', { images: [image.image.storagePath] });
   assert.equal((await call('get_note', { id: imageOnly.id })).item.payload.media.length, 1);
   const textOnly = await call('create_note', { text: 'MCP text only' });
   assert.equal((await call('get_note', { id: textOnly.id })).item.annotation, 'MCP text only');
+  const unrelatedImage = await client.callTool({ name: 'get_note_image', arguments: { id: textOnly.id, path: image.image.storagePath } });
+  assert.equal(unrelatedImage.isError, true);
   const firstPage = await call('search_notes', { limit: 1 });
   assert.equal(firstPage.items.length, 1);
   assert.ok(firstPage.nextCursor);
