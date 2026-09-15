@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { collectMediaCandidates } from '../src/media/candidates.js';
 import { DownloadError, createPinnedLookup, safeNetworkCauseCode, storeVideo, validateRedirectUrl, validateRemoteUrl } from '../src/media/download.js';
 import { enqueueMediaJobs } from '../src/media/worker.js';
+import { extractPlatformVideo } from '../src/media/video-extractor.js';
 
 test('collects only canonical images, thumbnails, and avatars needing storage', () => {
   const candidates = collectMediaCandidates({ schemaVersion: 1, author: { avatar: { sourceUrl: 'https://example.com/avatar.jpg' } }, media: [
@@ -110,4 +111,38 @@ test('rejects oversized or invalid video bytes and removes temporary files', asy
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('extracts a social video into verified storage with bounded safe arguments', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'saved-video-extractor-'));
+  try {
+    const result = await extractPlatformVideo('https://www.youtube.com/shorts/video123', {
+      mediaRoot: root,
+      maxBytes: 1024,
+      platform: 'youtube',
+      run: async (command, args) => {
+        assert.equal(command, 'yt-dlp');
+        assert.ok(args.includes('--ignore-config'));
+        assert.ok(args.includes('--no-playlist'));
+        assert.ok(args.includes('https://www.youtube.com/shorts/video123'));
+        const output = args[args.indexOf('--output') + 1]!;
+        const filepath = output.replace('%(ext)s', 'mp4');
+        await writeFile(filepath, mp4);
+        return filepath;
+      },
+    });
+    assert.deepEqual(await readFile(join(root, result.storagePath)), mp4);
+    assert.deepEqual((await readdir(join(root, '.tmp'))).filter(name => name.startsWith('extract-')), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('rejects extractor URLs that do not match the saved platform', async () => {
+  await assert.rejects(
+    extractPlatformVideo('https://example.com/video', {
+      mediaRoot: '/tmp', maxBytes: 1024, platform: 'youtube', run: async () => '',
+    }),
+    (error) => error instanceof DownloadError && error.code === 'VIDEO_PLATFORM_URL_INVALID',
+  );
 });

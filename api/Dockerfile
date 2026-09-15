@@ -10,7 +10,9 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22.19.0-alpine
 ENV NODE_ENV=production
 WORKDIR /app
-RUN addgroup -S app && adduser -S -G app app
+RUN apk add --no-cache ffmpeg python3 py3-pip \
+  && pip install --no-cache-dir --break-system-packages yt-dlp==2026.8.19 \
+  && addgroup -S app && adduser -S -G app app
 COPY --from=build --chown=app:app /app/node_modules ./node_modules
 COPY --from=build --chown=app:app /app/dist ./dist
 COPY --chown=app:app mobile/lib ./mobile/lib
