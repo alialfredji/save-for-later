@@ -64,7 +64,15 @@ export function CollectionSheet({ title, note, onClose, children }) {
   );
 }
 
-export function Choice({ label, count, selected, onPress, action, icon }) {
+export function Choice({
+  label,
+  count,
+  selected,
+  onPress,
+  action,
+  icon,
+  destructive = false,
+}) {
   const styles = useThemedStyles(baseStyles);
   return (
     <View style={styles.choiceWrap}>
@@ -75,7 +83,10 @@ export function Choice({ label, count, selected, onPress, action, icon }) {
         style={styles.choice}
       >
         {icon ? <View style={styles.choiceIcon}>{icon}</View> : null}
-        <Text numberOfLines={1} style={styles.choiceText}>
+        <Text
+          numberOfLines={1}
+          style={[styles.choiceText, destructive && styles.destructiveText]}
+        >
           {label}
         </Text>
         {count != null ? <Text style={styles.count}>{count}</Text> : null}
@@ -399,6 +410,7 @@ const baseStyles = StyleSheet.create({
   },
   choiceIcon: { width: 20, alignItems: 'center' },
   choiceText: { flex: 1, color: INK(), fontSize: 14 },
+  destructiveText: { color: adaptiveColor('#c94747') },
   count: { color: MUTED(), fontSize: 12 },
   delete: { padding: 10 },
   deleteText: { color: MUTED(), fontSize: 12 },
