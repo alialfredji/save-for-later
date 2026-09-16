@@ -203,6 +203,40 @@ function ImageGrid({ entries, onPress }) {
   );
 }
 
+function ImageStrip({ entries, onPress }) {
+  const styles = useThemedStyles(baseStyles);
+  const { width } = useWindowDimensions();
+  const tileSize = Math.min(Math.max(width - 72, 250), 520);
+  return (
+    <ScrollView
+      horizontal
+      contentContainerStyle={styles.imageStrip}
+      showsHorizontalScrollIndicator={false}
+    >
+      {entries.map((entry, index) => (
+        <Pressable
+          key={`${entry.id || entry.sourceUrl || entry.storagePath}-${index}`}
+          accessibilityLabel={`View image ${index + 1}`}
+          accessibilityRole="button"
+          onPress={() => {
+            softHaptic();
+            onPress(index);
+          }}
+          style={({ pressed }) => pressed && styles.pressed}
+        >
+          <MediaImage
+            entry={entry}
+            accessibilityLabel={
+              entry.altText || `Image ${index + 1} of ${entries.length}`
+            }
+            style={{ width: tileSize, height: tileSize, borderRadius: 13 }}
+          />
+        </Pressable>
+      ))}
+    </ScrollView>
+  );
+}
+
 function InfoRow({ label, value, onPress }) {
   const styles = useThemedStyles(baseStyles);
   if (value === null || value === undefined || value === '') return null;
@@ -240,6 +274,18 @@ export default function NoteDetailScreen({
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [tab, setTab] = useState(model.tabs[0]);
   const activeTab = model.tabs.includes(tab) ? tab : model.tabs[0];
+  const detailKey = item._localId || item.id || item;
+  const [expandedSections, setExpandedSections] = useState({});
+  const expandedImages = expandedSections.images === detailKey;
+  const expandedText = expandedSections.text === detailKey;
+  const expandedTranscript = expandedSections.transcript === detailKey;
+  const expandedComments = expandedSections.comments === detailKey;
+  const toggleSection = (section) => {
+    setExpandedSections((current) => ({
+      ...current,
+      [section]: current[section] === detailKey ? null : detailKey,
+    }));
+  };
   const [viewer, setViewer] = useState(null);
   const [viewerDrag] = useState(() => new Animated.Value(0));
   const closeViewer = () => {
@@ -515,6 +561,19 @@ export default function NoteDetailScreen({
           }
         : null
       : model.thumbnail;
+  const textValue = [model.title, model.description, model.body]
+    .filter(Boolean)
+    .join('\n\n');
+  const bodyValue = [model.description, model.body]
+    .filter(Boolean)
+    .join('\n\n');
+  const textCanExpand =
+    bodyValue.length > 140 || bodyValue.split('\n').length > 2;
+  const transcriptCanExpand =
+    transcript.length > 180 || transcript.split('\n').length > 2;
+  const visibleComments = expandedComments
+    ? model.comments
+    : model.comments.slice(0, 1);
 
   return (
     <SafeAreaView
@@ -575,7 +634,7 @@ export default function NoteDetailScreen({
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {activeTab === 'Read' ? (
+        {activeTab === model.contentTab ? (
           <View>
             {model.metrics.length ? (
               <View style={styles.engagement}>
@@ -597,37 +656,6 @@ export default function NoteDetailScreen({
                     </Text>
                   </View>
                 ))}
-              </View>
-            ) : null}
-            {model.title ? (
-              <Text selectable style={styles.title}>
-                {model.title}
-              </Text>
-            ) : null}
-            {model.description ? (
-              <Text selectable style={styles.description}>
-                {model.description}
-              </Text>
-            ) : null}
-            {model.body ? (
-              <Text selectable style={styles.body}>
-                {model.body}
-              </Text>
-            ) : !model.title && !model.description ? (
-              <EmptyState
-                icon="document-text-outline"
-                title="Nothing to read yet"
-                detail={
-                  item.processStatus === 'processing'
-                    ? 'Finishing capture…'
-                    : undefined
-                }
-              />
-            ) : null}
-            {item.processStatus === 'processing' ? (
-              <View style={styles.processing}>
-                <ActivityIndicator color={COLORS.muted} size="small" />
-                <Text style={styles.processingText}>Adding more detail…</Text>
               </View>
             ) : null}
           </View>
@@ -739,8 +767,8 @@ export default function NoteDetailScreen({
           </View>
         ) : null}
 
-        {activeTab === 'Images' ? (
-          <View>
+        {activeTab === model.contentTab && model.images.length ? (
+          <View style={styles.contentSection}>
             <View style={styles.sectionBar}>
               <Text style={styles.sectionCount}>
                 {model.images.length}{' '}
@@ -762,15 +790,38 @@ export default function NoteDetailScreen({
                 </Pressable>
               ) : null}
             </View>
-            <ImageGrid
-              entries={model.images}
-              onPress={(index) => setViewer({ kind: 'source', index })}
-            />
+            {model.images.length === 1 || expandedImages ? (
+              <ImageGrid
+                entries={model.images}
+                onPress={(index) => setViewer({ kind: 'source', index })}
+              />
+            ) : (
+              <ImageStrip
+                entries={model.images}
+                onPress={(index) => setViewer({ kind: 'source', index })}
+              />
+            )}
+            {model.images.length > 1 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => toggleSection('images')}
+                style={styles.disclosureAction}
+              >
+                <Text style={styles.textActionLabel}>
+                  {expandedImages ? 'Show less' : 'View all'}
+                </Text>
+                <Ionicons
+                  color={COLORS.secondary}
+                  name={expandedImages ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                />
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
-        {activeTab === 'Video' ? (
-          <View>
+        {activeTab === model.contentTab && model.hasVideo ? (
+          <View style={styles.contentSection}>
             {model.sourceUrl ? (
               <Pressable
                 accessibilityRole="link"
@@ -847,8 +898,71 @@ export default function NoteDetailScreen({
                 </Pressable>
               </View>
             ))}
+          </View>
+        ) : null}
+
+        {activeTab === model.contentTab && textValue ? (
+          <View style={styles.contentSection}>
+            <View style={styles.sectionBar}>
+              <Text style={styles.sectionHeading}>Text</Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => copyText(textValue, 'Text copied')}
+                style={styles.textAction}
+              >
+                <Ionicons
+                  color={COLORS.secondary}
+                  name="copy-outline"
+                  size={16}
+                />
+                <Text style={styles.textActionLabel}>Copy</Text>
+              </Pressable>
+            </View>
+            {model.title ? (
+              <Text selectable style={styles.title}>
+                {model.title}
+              </Text>
+            ) : null}
+            {bodyValue ? (
+              <Text
+                numberOfLines={textCanExpand && !expandedText ? 2 : undefined}
+                selectable
+                style={styles.body}
+              >
+                {bodyValue}
+              </Text>
+            ) : null}
+            {textCanExpand ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => toggleSection('text')}
+                style={styles.disclosureAction}
+              >
+                <Text style={styles.textActionLabel}>
+                  {expandedText ? 'Show less' : 'View more'}
+                </Text>
+                <Ionicons
+                  color={COLORS.secondary}
+                  name={expandedText ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {activeTab === model.contentTab &&
+        item.processStatus === 'processing' ? (
+          <View style={styles.processing}>
+            <ActivityIndicator color={COLORS.muted} size="small" />
+            <Text style={styles.processingText}>Adding more detail…</Text>
+          </View>
+        ) : null}
+
+        {activeTab === model.contentTab && model.hasVideo ? (
+          <View style={styles.contentSection}>
             {transcript ? (
-              <View style={styles.transcriptArea}>
+              <View>
                 <View style={styles.sectionBar}>
                   <Text style={styles.sectionHeading}>Transcript</Text>
                   <Pressable
@@ -864,17 +978,42 @@ export default function NoteDetailScreen({
                     <Text style={styles.textActionLabel}>Copy all</Text>
                   </Pressable>
                 </View>
-                <Text selectable style={styles.body}>
+                <Text
+                  numberOfLines={
+                    transcriptCanExpand && !expandedTranscript ? 2 : undefined
+                  }
+                  selectable
+                  style={styles.body}
+                >
                   {transcript}
                 </Text>
+                {transcriptCanExpand ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => toggleSection('transcript')}
+                    style={styles.disclosureAction}
+                  >
+                    <Text style={styles.textActionLabel}>
+                      {expandedTranscript ? 'Show less' : 'View more'}
+                    </Text>
+                    <Ionicons
+                      color={COLORS.secondary}
+                      name={expandedTranscript ? 'chevron-up' : 'chevron-down'}
+                      size={15}
+                    />
+                  </Pressable>
+                ) : null}
               </View>
             ) : (
-              <Text style={styles.videoEmptyTranscript}>
-                {model.transcript?.state === 'running' ||
-                model.transcript?.state === 'pending'
-                  ? 'Transcription in progress…'
-                  : 'No transcript yet'}
-              </Text>
+              <View>
+                <Text style={styles.sectionHeading}>Transcript</Text>
+                <Text style={styles.videoEmptyTranscript}>
+                  {model.transcript?.state === 'running' ||
+                  model.transcript?.state === 'pending'
+                    ? 'Transcription in progress…'
+                    : 'No transcript yet'}
+                </Text>
+              </View>
             )}
             {['failed', 'partial', 'unavailable'].includes(
               model.transcript?.state,
@@ -890,37 +1029,68 @@ export default function NoteDetailScreen({
           </View>
         ) : null}
 
-        {activeTab === 'Comments' ? (
-          <View>
-            {model.comments.map((comment, index) => (
+        {activeTab === model.contentTab && model.comments.length ? (
+          <View style={styles.contentSection}>
+            <View style={styles.sectionBar}>
+              <Text style={styles.sectionHeading}>Comments</Text>
+              <Text style={styles.sectionCount}>{model.comments.length}</Text>
+            </View>
+            {visibleComments.map((comment, index) => (
               <View
                 key={`${comment.id || 'comment'}-${index}`}
                 style={[styles.comment, index > 0 && styles.commentSeparated]}
               >
-                {comment.author?.name ||
-                comment.author?.handle ||
-                comment.likes != null ? (
-                  <View style={styles.commentTop}>
-                    <Text style={styles.commentAuthor}>
-                      {comment.author?.name || comment.author?.handle || ''}
-                    </Text>
+                <View style={styles.commentTop}>
+                  <Text style={styles.commentAuthor}>
+                    {comment.author?.name || comment.author?.handle || ''}
+                  </Text>
+                  <View style={styles.commentMeta}>
                     {comment.likes != null ? (
                       <Text style={styles.commentLikes}>
                         {formatMetric(comment.likes)} likes
                       </Text>
                     ) : null}
+                    <Pressable
+                      accessibilityLabel={`Copy comment ${index + 1}`}
+                      accessibilityRole="button"
+                      onPress={() => copyText(comment.text, 'Comment copied')}
+                      style={styles.textAction}
+                    >
+                      <Ionicons
+                        color={COLORS.secondary}
+                        name="copy-outline"
+                        size={15}
+                      />
+                      <Text style={styles.textActionLabel}>Copy</Text>
+                    </Pressable>
                   </View>
-                ) : null}
+                </View>
                 <Text selectable style={styles.commentText}>
                   {comment.text}
                 </Text>
               </View>
             ))}
+            {model.comments.length > 1 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => toggleSection('comments')}
+                style={styles.disclosureAction}
+              >
+                <Text style={styles.textActionLabel}>
+                  {expandedComments ? 'Show less' : 'View more'}
+                </Text>
+                <Ionicons
+                  color={COLORS.secondary}
+                  name={expandedComments ? 'chevron-up' : 'chevron-down'}
+                  size={15}
+                />
+              </Pressable>
+            ) : null}
           </View>
         ) : null}
 
-        {activeTab === 'Article' ? (
-          <View>
+        {activeTab === model.contentTab && model.articles.length ? (
+          <View style={styles.contentSection}>
             {model.articles.map((article, index) => (
               <View
                 key={`${article.url || 'article'}-${index}`}
@@ -1416,6 +1586,7 @@ const baseStyles = StyleSheet.create({
     marginTop: 7,
   },
   imageGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  imageStrip: { gap: 10, paddingRight: 20 },
   imageSurface: {
     overflow: 'hidden',
     alignItems: 'center',
@@ -1440,6 +1611,7 @@ const baseStyles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: 24,
   },
+  contentSection: { marginTop: 26 },
   textAction: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1450,6 +1622,14 @@ const baseStyles = StyleSheet.create({
     color: COLORS.secondary,
     fontSize: 13,
     fontWeight: '600',
+  },
+  disclosureAction: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 14,
+    paddingVertical: 4,
   },
   videoThumb: { marginBottom: 18, alignItems: 'center' },
   videoImage: { borderRadius: 14 },
@@ -1514,6 +1694,7 @@ const baseStyles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  commentMeta: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   commentLikes: { color: COLORS.muted, fontSize: 12 },
   commentText: {
     color: adaptiveColor('#343432'),
