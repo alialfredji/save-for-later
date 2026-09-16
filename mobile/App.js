@@ -2302,9 +2302,11 @@ export default function App() {
   };
 
   const moveItem = async (item, listId) => {
-    if (String(item.listId || '1') === listId) return;
-    replaceItem(await updateSavedItem(item, { listId }));
+    if (String(item.listId || '1') === listId) return item;
+    const updated = await updateSavedItem(item, { listId });
+    replaceItem(updated);
     successHaptic();
+    return updated;
   };
 
   const addItemTag = async (item, tag) => {
@@ -2478,7 +2480,12 @@ export default function App() {
                   return detailItem ? (
                     <NoteDetailScreen
                       item={detailItem}
+                      items={items}
+                      lists={lists}
+                      tagOptions={tagOptions}
+                      onAddTag={addItemTag}
                       onBack={() => navigation.goBack()}
+                      onCreateList={createList}
                       onDelete={(id) => {
                         navigation.goBack();
                         deleteItem(id);
@@ -2488,6 +2495,7 @@ export default function App() {
                         setEditorSession((current) => current + 1);
                         setScreen('editor');
                       }}
+                      onMoveItem={moveItem}
                       onRefetch={() => refetchPost(detailItem)}
                       onRefreshVideo={(mediaId) =>
                         refreshVideoForDownload(detailItem, mediaId)

@@ -13,7 +13,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -43,6 +42,12 @@ import { adaptiveColor, useThemedStyles } from '../lib/theme';
 import { SourceIcon } from '../source-icon';
 import { HapticPressable as Pressable } from './HapticPressable';
 import { selectionHaptic as softHaptic, successHaptic } from '../lib/haptics';
+import {
+  Choice,
+  CollectionSheet,
+  ListPicker,
+  TagPicker,
+} from '../collections-ui';
 
 const COLORS = {
   get background() {
@@ -226,9 +231,15 @@ function InfoRow({ label, value, onPress }) {
 
 export default function NoteDetailScreen({
   item,
+  items,
+  lists,
+  tagOptions,
   onBack,
+  onAddTag,
+  onCreateList,
   onDelete,
   onEdit,
+  onMoveItem,
   onRefetch,
   onRefreshVideo,
   onRetryTranscript,
@@ -236,6 +247,9 @@ export default function NoteDetailScreen({
 }) {
   const styles = useThemedStyles(baseStyles);
   const model = noteDetailModel(item);
+  const currentList =
+    lists.find((list) => list.id === String(item.listId || '1'))?.name ||
+    'Inbox';
   const insets = useSafeAreaInsets();
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
   const [tab, setTab] = useState(model.tabs[0]);
@@ -277,8 +291,7 @@ export default function NoteDetailScreen({
   const [videoDownloadState, setVideoDownloadState] = useState('idle');
   const [videoDownloadId, setVideoDownloadId] = useState(null);
   const videoDownloadRun = useRef(0);
-  const [tagText, setTagText] = useState('');
-  const [addingTag, setAddingTag] = useState(false);
+  const [sheet, setSheet] = useState(null);
   const [savingTag, setSavingTag] = useState(false);
   const viewerEntries =
     viewer?.kind === 'own'
@@ -319,11 +332,7 @@ export default function NoteDetailScreen({
       if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw new Error('Unsupported link');
       }
-      if (Platform.OS === 'web') {
-        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
-      } else {
-        await Linking.openURL(parsed.toString());
-      }
+      await Linking.openURL(parsed.toString());
       softHaptic();
     } catch {
       showError('Could not open link', 'This link could not be opened.');
@@ -422,18 +431,25 @@ export default function NoteDetailScreen({
     }
   };
 
-  const addTag = async () => {
-    const value = tagText.replace(/^#+/, '').trim().replace(/\s+/g, ' ');
-    if (!value || savingTag) return;
-    if (
-      !(item.tags || []).some(
-        (tagName) => tagName.toLowerCase() === value.toLowerCase(),
-      )
-    ) {
-      await saveTags([...(item.tags || []), value]);
+  const moveToList = async (listId) => {
+    setSheet(null);
+    if (String(item.listId || '1') === listId) return;
+    try {
+      await onMoveItem(item, listId);
+      const listName = lists.find((list) => list.id === listId)?.name || 'list';
+      setFeedback(`Moved to ${listName}`);
+    } catch (error) {
+      showError('Could not move item', error.message);
     }
-    setAddingTag(false);
-    setTagText('');
+  };
+
+  const addTagFromPicker = async (tag) => {
+    try {
+      await onAddTag(item, tag);
+      setFeedback('Tag added');
+    } catch (error) {
+      showError('Could not add tag', error.message);
+    }
   };
 
   const confirmDelete = () => {
@@ -635,6 +651,65 @@ export default function NoteDetailScreen({
 
         {activeTab === 'Notes' ? (
           <View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.notesMetaSurface}
+              contentContainerStyle={styles.notesMeta}
+            >
+              <Pressable
+                accessibilityLabel={`List: ${currentList}`}
+                accessibilityRole="button"
+                onPress={() => setSheet('move')}
+                style={({ pressed }) => [
+                  styles.notesListChip,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons
+                  color={COLORS.secondary}
+                  name="folder-outline"
+                  size={16}
+                />
+                <Text numberOfLines={1} style={styles.notesListName}>
+                  {currentList}
+                </Text>
+                <Ionicons color={COLORS.muted} name="chevron-down" size={13} />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Add tag"
+                accessibilityRole="button"
+                onPress={() => setSheet('tags')}
+                style={({ pressed }) => [
+                  styles.notesAddTag,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Ionicons color={COLORS.secondary} name="add" size={18} />
+              </Pressable>
+              {(item.tags || []).map((tagName) => (
+                <Pressable
+                  key={tagName}
+                  accessibilityLabel={`Remove ${tagName} tag`}
+                  accessibilityRole="button"
+                  disabled={savingTag}
+                  onPress={() =>
+                    saveTags(
+                      (item.tags || []).filter((value) => value !== tagName),
+                    )
+                  }
+                  style={({ pressed }) => [
+                    styles.notesTag,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text numberOfLines={1} style={styles.tagText}>
+                    #{tagName}
+                  </Text>
+                  <Ionicons color={COLORS.muted} name="close" size={14} />
+                </Pressable>
+              ))}
+            </ScrollView>
             {model.ownText ? (
               <Text selectable style={styles.noteBody}>
                 {model.ownText}
@@ -675,67 +750,6 @@ export default function NoteDetailScreen({
                 detail="Add text or images from the button below."
               />
             ) : null}
-            {(item.tags || []).length || addingTag ? (
-              <View style={styles.tagsArea}>
-                <Text style={styles.infoLabel}>Tags</Text>
-                <View style={styles.tags}>
-                  {(item.tags || []).map((tagName) => (
-                    <Pressable
-                      key={tagName}
-                      accessibilityLabel={`Remove ${tagName} tag`}
-                      accessibilityRole="button"
-                      disabled={savingTag}
-                      onPress={() =>
-                        saveTags(
-                          (item.tags || []).filter(
-                            (value) => value !== tagName,
-                          ),
-                        )
-                      }
-                      style={styles.tag}
-                    >
-                      <Text style={styles.tagText}>#{tagName}</Text>
-                      <Ionicons color={COLORS.muted} name="close" size={13} />
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-            ) : null}
-            {addingTag ? (
-              <View style={styles.tagEditor}>
-                <TextInput
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoFocus
-                  maxLength={32}
-                  onChangeText={setTagText}
-                  onSubmitEditing={addTag}
-                  placeholder="Tag name"
-                  placeholderTextColor={adaptiveColor('#8a8a86')}
-                  returnKeyType="done"
-                  style={styles.tagInput}
-                  value={tagText}
-                />
-                <Pressable
-                  accessibilityLabel="Save tag"
-                  accessibilityRole="button"
-                  disabled={!tagText.trim() || savingTag}
-                  onPress={addTag}
-                  style={styles.tagSave}
-                >
-                  <Text style={styles.tagSaveText}>Add</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAddingTag(true)}
-                style={styles.addTag}
-              >
-                <Ionicons color={COLORS.secondary} name="add" size={17} />
-                <Text style={styles.addTagText}>Add tag</Text>
-              </Pressable>
-            )}
           </View>
         ) : null}
 
@@ -1119,63 +1133,149 @@ export default function NoteDetailScreen({
             {model.isPersonal ? 'Edit note' : 'Add note'}
           </Text>
         </Pressable>
-        {model.sourceUrl && screenWidth >= 360 ? (
-          <Pressable
-            accessibilityLabel="Open original"
-            accessibilityRole="link"
-            onPress={() => openUrl(model.sourceUrl)}
-            style={({ pressed }) => [
-              styles.dockIcon,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons color={COLORS.text} name="open-outline" size={21} />
-          </Pressable>
-        ) : null}
-        {model.sourceUrl ? (
-          <Pressable
-            accessibilityLabel="Copy link"
-            accessibilityRole="button"
-            onPress={() => copyText(model.sourceUrl, 'Link copied')}
-            style={({ pressed }) => [
-              styles.dockIcon,
-              pressed && styles.pressed,
-            ]}
-          >
-            <Ionicons color={COLORS.text} name="link-outline" size={21} />
-          </Pressable>
-        ) : null}
         <Pressable
-          accessibilityLabel="Copy as Markdown"
+          accessibilityLabel="More actions"
           accessibilityRole="button"
-          onPress={copyMarkdown}
+          onPress={() => setSheet('actions')}
           style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
         >
-          <Ionicons
-            color={COLORS.text}
-            name="document-text-outline"
-            size={21}
-          />
-        </Pressable>
-        <Pressable
-          accessibilityLabel="Copy item ID"
-          accessibilityRole="button"
-          onPress={copyItemId}
-          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
-        >
-          <Ionicons color={COLORS.text} name="copy-outline" size={21} />
-        </Pressable>
-        <Pressable
-          accessibilityLabel={
-            model.isPersonal ? 'Delete note' : 'Delete saved item'
-          }
-          accessibilityRole="button"
-          onPress={confirmDelete}
-          style={({ pressed }) => [styles.dockIcon, pressed && styles.pressed]}
-        >
-          <Ionicons color={COLORS.error} name="trash-outline" size={21} />
+          <Ionicons color={COLORS.text} name="ellipsis-horizontal" size={23} />
         </Pressable>
       </View>
+
+      {sheet ? (
+        <CollectionSheet
+          title={
+            sheet === 'move'
+              ? 'Move to list'
+              : sheet === 'tags'
+                ? 'Add tags'
+                : 'Item actions'
+          }
+          onClose={() => setSheet(null)}
+        >
+          {sheet === 'move' ? (
+            <ListPicker
+              embedded
+              lists={lists}
+              items={items}
+              selectedId={String(item.listId || '1')}
+              onSelect={moveToList}
+              onCreate={onCreateList}
+              onClose={() => setSheet(null)}
+            />
+          ) : sheet === 'tags' ? (
+            <TagPicker
+              embedded
+              tags={tagOptions}
+              selected={item.tags || []}
+              mode="add"
+              onAdd={addTagFromPicker}
+              onClose={() => setSheet(null)}
+            />
+          ) : (
+            <>
+              <Choice
+                label="Move to list"
+                icon={
+                  <Ionicons
+                    color={COLORS.secondary}
+                    name="folder-outline"
+                    size={20}
+                  />
+                }
+                onPress={() => setSheet('move')}
+              />
+              <Choice
+                label="Add tags"
+                icon={
+                  <Ionicons
+                    color={COLORS.secondary}
+                    name="pricetag-outline"
+                    size={20}
+                  />
+                }
+                onPress={() => setSheet('tags')}
+              />
+              {model.sourceUrl ? (
+                <>
+                  <Choice
+                    label="Open original"
+                    icon={
+                      <Ionicons
+                        color={COLORS.secondary}
+                        name="open-outline"
+                        size={20}
+                      />
+                    }
+                    onPress={() => {
+                      setSheet(null);
+                      openUrl(model.sourceUrl);
+                    }}
+                  />
+                  <Choice
+                    label="Copy link"
+                    icon={
+                      <Ionicons
+                        color={COLORS.secondary}
+                        name="link-outline"
+                        size={20}
+                      />
+                    }
+                    onPress={() => {
+                      setSheet(null);
+                      copyText(model.sourceUrl, 'Link copied');
+                    }}
+                  />
+                </>
+              ) : null}
+              <Choice
+                label="Copy as Markdown"
+                icon={
+                  <Ionicons
+                    color={COLORS.secondary}
+                    name="document-text-outline"
+                    size={20}
+                  />
+                }
+                onPress={() => {
+                  setSheet(null);
+                  copyMarkdown();
+                }}
+              />
+              <Choice
+                label="Copy item ID"
+                icon={
+                  <Ionicons
+                    color={COLORS.secondary}
+                    name="copy-outline"
+                    size={20}
+                  />
+                }
+                onPress={() => {
+                  setSheet(null);
+                  copyItemId();
+                }}
+              />
+              <Choice
+                destructive
+                label={model.isPersonal ? 'Delete note' : 'Delete saved item'}
+                icon={
+                  <Ionicons
+                    color={COLORS.error}
+                    name="trash-outline"
+                    size={20}
+                  />
+                }
+                onPress={() => {
+                  setSheet(null);
+                  confirmDelete();
+                }}
+              />
+            </>
+          )}
+        </CollectionSheet>
+      ) : null}
 
       {feedback ? (
         <View style={styles.feedback}>
@@ -1546,49 +1646,61 @@ const baseStyles = StyleSheet.create({
   infoLabel: { color: COLORS.muted, fontSize: 12, marginBottom: 5 },
   infoValue: { color: COLORS.text, fontSize: 15, lineHeight: 21 },
   infoLink: { textDecorationLine: 'underline' },
-  tagsArea: { paddingTop: 17 },
-  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 7 },
-  tag: {
+  notesMetaSurface: {
+    marginBottom: 22,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.line,
+  },
+  notesMeta: {
+    minHeight: 50,
+    alignItems: 'center',
+    gap: 7,
+    paddingBottom: 1,
+  },
+  notesListChip: {
+    maxWidth: '100%',
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     borderRadius: 999,
-    backgroundColor: adaptiveColor('#ebebe8'),
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  tagText: { color: COLORS.secondary, fontSize: 12, fontWeight: '600' },
-  tagEditor: { flexDirection: 'row', gap: 8, marginTop: 14 },
-  tagInput: {
-    flex: 1,
-    minHeight: 40,
-    borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: adaptiveColor('#cececa'),
-    backgroundColor: COLORS.paper,
-    paddingHorizontal: 11,
-    color: COLORS.text,
-    fontSize: 14,
+    backgroundColor: adaptiveColor('#ffffff'),
+    paddingHorizontal: 10,
   },
-  tagSave: {
-    justifyContent: 'center',
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: COLORS.text,
-  },
-  tagSaveText: {
-    color: adaptiveColor('#ffffff'),
-    fontSize: 13,
+  notesListName: {
+    color: adaptiveColor('#52524f'),
+    fontSize: 12,
     fontWeight: '600',
   },
-  addTag: {
+  notesAddTag: {
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: adaptiveColor('#cececa'),
+    backgroundColor: adaptiveColor('#ffffff'),
+  },
+  notesTag: {
+    maxWidth: 180,
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    alignSelf: 'flex-start',
-    marginTop: 15,
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: adaptiveColor('#ededeb'),
+    paddingLeft: 10,
+    paddingRight: 7,
   },
-  addTagText: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
+  tagText: {
+    flexShrink: 1,
+    color: adaptiveColor('#555551'),
+    fontSize: 12,
+    fontWeight: '600',
+  },
   issue: { color: COLORS.error, fontSize: 12, lineHeight: 18, marginTop: 18 },
   dock: {
     minHeight: 70,
