@@ -4,6 +4,10 @@ import test from 'node:test';
 import { matchesNoteQuery, noteSearchText } from './note-search.mjs';
 
 const item = {
+  id: 'saved-item-1042',
+  platformItemId: 'post-7788',
+  sourceUrl: 'https://shared.example.com/first-link',
+  canonicalUrl: 'https://example.com/posts/quieter-interface',
   annotation: 'Remember this for the garden project',
   tags: ['Ideas'],
   payload: {
@@ -14,6 +18,9 @@ const item = {
       siteName: 'Example Journal',
     },
     author: { name: 'Ada Rivera', handle: '@adarivera' },
+    links: [
+      { type: 'article', url: 'https://journal.example.com/related-story' },
+    ],
     transcript: { text: 'spoken phrase that stays out of search' },
     comments: { items: [{ text: 'comment phrase that stays out of search' }] },
   },
@@ -42,13 +49,21 @@ test('normalizes whitespace and treats query characters literally', () => {
   );
 });
 
-test('does not search transcripts, comments, or implementation data', () => {
+test('matches saved item IDs, platform IDs, and every related URL', () => {
+  for (const query of [
+    'saved-item-1042',
+    'post-7788',
+    'https://shared.example.com/first-link',
+    'example.com/posts/quieter-interface',
+    'journal.example.com/related-story',
+  ]) {
+    assert.equal(matchesNoteQuery(item, query), true, query);
+  }
+});
+
+test('does not search transcript or comment text', () => {
   assert.equal(matchesNoteQuery(item, 'spoken phrase'), false);
   assert.equal(matchesNoteQuery(item, 'comment phrase'), false);
-  assert.equal(
-    matchesNoteQuery({ id: 'secret-search-id' }, 'secret-search-id'),
-    false,
-  );
 });
 
 test('an empty query matches and malformed optional fields are ignored', () => {
