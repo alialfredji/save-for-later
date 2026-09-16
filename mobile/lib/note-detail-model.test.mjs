@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { noteDetailModel, videoPosterSize } from './note-detail-model.mjs';
 
-test('social tabs expose content, media, comments, article, and metadata separately', () => {
+test('social content is consolidated into one Post tab', () => {
   const model = noteDetailModel({
     itemType: 'social',
     platform: 'twitter',
@@ -21,15 +21,8 @@ test('social tabs expose content, media, comments, article, and metadata separat
       articles: [{ title: 'Article' }],
     },
   });
-  assert.deepEqual(model.tabs, [
-    'Read',
-    'Images',
-    'Video',
-    'Comments',
-    'Article',
-    'Notes',
-    'Info',
-  ]);
+  assert.deepEqual(model.tabs, ['Post', 'Notes', 'Info']);
+  assert.equal(model.contentTab, 'Post');
   assert.equal(model.body, 'Post body');
   assert.equal(model.metrics[0].value, 0);
   assert.equal(model.ownImages.length, 1);
@@ -48,13 +41,14 @@ test('personal note keeps its own text and images on Notes', () => {
   assert.equal(model.ownImages.length, 1);
 });
 
-test('link without optional context only shows available tabs', () => {
+test('link content is consolidated into one Link tab', () => {
   const model = noteDetailModel({
     itemType: 'link',
     sourceUrl: 'javascript:alert(1)',
     payload: { content: { title: 'A saved page', description: 'Summary' } },
   });
-  assert.deepEqual(model.tabs, ['Read', 'Notes', 'Info']);
+  assert.deepEqual(model.tabs, ['Link', 'Notes', 'Info']);
+  assert.equal(model.contentTab, 'Link');
   assert.equal(model.sourceUrl, null);
   assert.equal(model.body, 'Summary');
 });
@@ -98,10 +92,10 @@ test('exposes the downloadable video without changing poster selection', () => {
     ['video-1'],
   );
   assert.equal(model.thumbnail, model.video);
-  assert.ok(model.tabs.includes('Video'));
+  assert.equal(model.hasVideo, true);
 });
 
-test('YouTube thumbnail transcript still gets a Video tab', () => {
+test('YouTube thumbnail transcript still exposes video content', () => {
   const model = noteDetailModel({
     itemType: 'social',
     platform: 'youtube',
@@ -116,7 +110,7 @@ test('YouTube thumbnail transcript still gets a Video tab', () => {
       ],
     },
   });
-  assert.ok(model.tabs.includes('Video'));
+  assert.equal(model.hasVideo, true);
   assert.equal(model.video.id, 'youtube-video');
   assert.equal(
     model.thumbnail.thumbnailSourceUrl,
@@ -126,7 +120,7 @@ test('YouTube thumbnail transcript still gets a Video tab', () => {
     model.videos.map((video) => video.id),
     ['youtube-video'],
   );
-  assert.ok(!model.tabs.includes('Images'));
+  assert.equal(model.images.length, 0);
 });
 
 test('every supported top-level video is downloadable while excluded platforms stay read-only', () => {
@@ -165,7 +159,7 @@ test('every supported top-level video is downloadable while excluded platforms s
   );
 });
 
-test('nested article images stay with Article and do not create source Images tab', () => {
+test('nested article images stay with their article', () => {
   const model = noteDetailModel({
     itemType: 'social',
     platform: 'twitter',
@@ -181,8 +175,8 @@ test('nested article images stay with Article and do not create source Images ta
       ],
     },
   });
-  assert.ok(model.tabs.includes('Article'));
-  assert.ok(!model.tabs.includes('Images'));
+  assert.equal(model.articles.length, 1);
+  assert.equal(model.images.length, 0);
 });
 
 test('lightweight emphasis markers are removed from captured text', () => {
@@ -243,7 +237,7 @@ test('generic author-based social placeholders do not appear in Read', () => {
   });
   assert.equal(model.title, '');
   assert.equal(model.body, '');
-  assert.ok(model.tabs.includes('Images'));
+  assert.equal(model.images.length, 1);
 });
 
 test('a URL-only social title uses the article headline without copying its body to Read', () => {
@@ -259,5 +253,5 @@ test('a URL-only social title uses the article headline without copying its body
   });
   assert.equal(model.title, 'A clear article headline');
   assert.equal(model.body, '');
-  assert.ok(model.tabs.includes('Article'));
+  assert.equal(model.articles.length, 1);
 });

@@ -157,17 +157,19 @@ export function noteDetailModel(item) {
       ? [{ key, label, icon, value }]
       : [];
   });
-  const tabs = isPersonal ? [] : ['Read'];
-  if (!isPersonal && images.length) tabs.push('Images');
-  if (!isPersonal && hasVideo) tabs.push('Video');
-  if (!isPersonal && comments.length) tabs.push('Comments');
-  if (!isPersonal && articles.length) tabs.push('Article');
+  const contentTab = isPersonal
+    ? null
+    : item.itemType === 'link'
+      ? 'Link'
+      : 'Post';
+  const tabs = contentTab ? [contentTab] : [];
   tabs.push('Notes');
   tabs.push('Info');
 
   return {
     body,
     comments,
+    contentTab,
     description: subtitle,
     hasVideo,
     images,
