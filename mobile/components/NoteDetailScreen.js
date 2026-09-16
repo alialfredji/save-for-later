@@ -919,7 +919,7 @@ export default function NoteDetailScreen({
               </Pressable>
             </View>
             {model.title ? (
-              <Text selectable style={styles.title}>
+              <Text selectable style={styles.body}>
                 {model.title}
               </Text>
             ) : null}
