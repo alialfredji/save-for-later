@@ -651,7 +651,12 @@ export default function NoteDetailScreen({
 
         {activeTab === 'Notes' ? (
           <View>
-            <View style={styles.notesMeta}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.notesMetaSurface}
+              contentContainerStyle={styles.notesMeta}
+            >
               <Pressable
                 accessibilityLabel={`List: ${currentList}`}
                 accessibilityRole="button"
@@ -664,12 +669,12 @@ export default function NoteDetailScreen({
                 <Ionicons
                   color={COLORS.secondary}
                   name="folder-outline"
-                  size={20}
+                  size={16}
                 />
                 <Text numberOfLines={1} style={styles.notesListName}>
                   {currentList}
                 </Text>
-                <Ionicons color={COLORS.muted} name="chevron-down" size={18} />
+                <Ionicons color={COLORS.muted} name="chevron-down" size={13} />
               </Pressable>
               <Pressable
                 accessibilityLabel="Add tag"
@@ -680,7 +685,7 @@ export default function NoteDetailScreen({
                   pressed && styles.pressed,
                 ]}
               >
-                <Ionicons color={COLORS.secondary} name="add" size={22} />
+                <Ionicons color={COLORS.secondary} name="add" size={18} />
               </Pressable>
               {(item.tags || []).map((tagName) => (
                 <Pressable
@@ -693,13 +698,18 @@ export default function NoteDetailScreen({
                       (item.tags || []).filter((value) => value !== tagName),
                     )
                   }
-                  style={styles.notesTag}
+                  style={({ pressed }) => [
+                    styles.notesTag,
+                    pressed && styles.pressed,
+                  ]}
                 >
-                  <Text style={styles.tagText}>#{tagName}</Text>
+                  <Text numberOfLines={1} style={styles.tagText}>
+                    #{tagName}
+                  </Text>
                   <Ionicons color={COLORS.muted} name="close" size={14} />
                 </Pressable>
               ))}
-            </View>
+            </ScrollView>
             {model.ownText ? (
               <Text selectable style={styles.noteBody}>
                 {model.ownText}
@@ -1636,47 +1646,61 @@ const baseStyles = StyleSheet.create({
   infoLabel: { color: COLORS.muted, fontSize: 12, marginBottom: 5 },
   infoValue: { color: COLORS.text, fontSize: 15, lineHeight: 21 },
   infoLink: { textDecorationLine: 'underline' },
-  notesMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    paddingBottom: 16,
+  notesMetaSurface: {
     marginBottom: 22,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.line,
   },
+  notesMeta: {
+    minHeight: 50,
+    alignItems: 'center',
+    gap: 7,
+    paddingBottom: 1,
+  },
   notesListChip: {
     maxWidth: '100%',
-    minHeight: 42,
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 5,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: adaptiveColor('#777773'),
-    paddingHorizontal: 14,
+    borderColor: adaptiveColor('#cececa'),
+    backgroundColor: adaptiveColor('#ffffff'),
+    paddingHorizontal: 10,
   },
-  notesListName: { color: COLORS.text, fontSize: 14, fontWeight: '600' },
+  notesListName: {
+    color: adaptiveColor('#52524f'),
+    fontSize: 12,
+    fontWeight: '600',
+  },
   notesAddTag: {
-    width: 42,
-    height: 42,
+    width: 30,
+    height: 30,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: adaptiveColor('#777773'),
+    borderColor: adaptiveColor('#cececa'),
+    backgroundColor: adaptiveColor('#ffffff'),
   },
   notesTag: {
-    minHeight: 42,
+    maxWidth: 180,
+    minHeight: 30,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 4,
     borderRadius: 999,
-    backgroundColor: adaptiveColor('#ebebe8'),
-    paddingHorizontal: 14,
+    backgroundColor: adaptiveColor('#ededeb'),
+    paddingLeft: 10,
+    paddingRight: 7,
   },
-  tagText: { color: COLORS.secondary, fontSize: 13, fontWeight: '600' },
+  tagText: {
+    flexShrink: 1,
+    color: adaptiveColor('#555551'),
+    fontSize: 12,
+    fontWeight: '600',
+  },
   issue: { color: COLORS.error, fontSize: 12, lineHeight: 18, marginTop: 18 },
   dock: {
     minHeight: 70,
