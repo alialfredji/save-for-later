@@ -47,6 +47,7 @@ const DARK_COLORS = {
   '#eeeee9': '#292825',
   '#eeeeeb': '#292825',
   '#f0f0ee': '#252523',
+  '#f4f3ef': '#1d1d1f',
   '#f7f7f5': '#111110',
   '#ffffff': '#20201e',
 };

@@ -816,12 +816,12 @@ export default function NoteDetailScreen({
                   (videoDownloadState === 'preparing' ||
                     videoDownloadState === 'refreshing') ? (
                     <ActivityIndicator
-                      color={adaptiveColor('#171715')}
+                      color={adaptiveColor('#171717')}
                       size="small"
                     />
                   ) : (
                     <Ionicons
-                      color={adaptiveColor('#171715')}
+                      color={adaptiveColor('#171717')}
                       name="download-outline"
                       size={18}
                     />
@@ -1469,7 +1469,7 @@ const baseStyles = StyleSheet.create({
     backgroundColor: adaptiveColor('#f4f3ef'),
   },
   videoDownloadText: {
-    color: adaptiveColor('#171715'),
+    color: adaptiveColor('#171717'),
     fontSize: 14,
     fontWeight: '700',
   },
