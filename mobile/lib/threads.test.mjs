@@ -136,6 +136,52 @@ test('only captures replies from root connection, excluding recommendation feeds
   assert.equal('media' in payload.comments.items[0], false);
 });
 
+test('captures current Threads self thread and direct reply connections across scripts', () => {
+  const continuation = { ...reply, code: 'continuation', user: root.user };
+  const unrelated = { ...reply, code: 'unrelated' };
+  const html = [
+    fixture({ media: root }),
+    fixture({
+      data: {
+        media: {
+          id: 'root_123',
+          text_post_app_info: {
+            self_thread: {
+              posts: {
+                edges: [{ node: continuation }],
+                page_info: { has_next_page: false },
+              },
+            },
+            direct_replies: {
+              edges: [{ node: reply }],
+              page_info: { has_next_page: false },
+            },
+          },
+        },
+        relatedPosts: { threads: [{ thread_items: [{ post: unrelated }] }] },
+      },
+    }),
+    fixture({
+      media: {
+        id: 'other_123',
+        text_post_app_info: {
+          direct_replies: { edges: [{ node: unrelated }] },
+        },
+      },
+    }),
+  ].join('');
+  const result = parseThreadsPage(html, identifyThreadsUrl(url));
+  assert.equal(result.conversation.capturedCount, 2);
+  assert.deepEqual(
+    result.conversation.items.map((item) => item.objectId),
+    ['continuation', 'reply'],
+  );
+  assert.equal(result.conversation.items[0].type, 'author_continuation');
+  assert.equal(result.conversation.items[1].parentId, 'root');
+  assert.equal(result.conversation.truncated, false);
+  assert.equal(JSON.stringify(result).includes('unrelated'), false);
+});
+
 test('keeps reply likes and media only when present, without treating parent siblings as comments', () => {
   const liked = {
     ...reply,
@@ -268,6 +314,18 @@ test('follows public share redirect without credentials or tracker propagation',
   });
   assert.equal(result.identity.objectId, 'abc');
   assert.equal(calls[1], url);
+});
+
+test('retries once when the first public page omits known replies', async () => {
+  let calls = 0;
+  const result = await enrichThreadsUrl(url, {
+    fetchImpl: async () => {
+      calls += 1;
+      return response(calls === 1 ? fixture({ media: root }) : page);
+    },
+  });
+  assert.equal(calls, 2);
+  assert.equal(result.conversation.capturedCount, 1);
 });
 
 test('embed fallback keeps embed request path and retains original failed-page warning', async () => {

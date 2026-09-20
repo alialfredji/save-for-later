@@ -258,6 +258,8 @@ export function parseThreadsPage(html, identity) {
   let profile;
   let structured;
   const conversations = [];
+  const modernConnections = [];
+  const modernPostData = [];
   for (const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
     try {
       walk(JSON.parse(match[1]), (value) => {
@@ -268,6 +270,7 @@ export function parseThreadsPage(html, identity) {
           (!root || Object.keys(value).length > Object.keys(root).length)
         )
           root = value;
+        if (value.id && value.text_post_app_info) modernPostData.push(value);
         if (
           identity.objectType === 'profile' &&
           value.username === identity.account &&
@@ -294,6 +297,17 @@ export function parseThreadsPage(html, identity) {
     } catch {
       /* Never execute page scripts; malformed JSON is ignored. */
     }
+  }
+  const rootId = String(root?.pk || root?.id || '').split('_')[0];
+  for (const post of modernPostData) {
+    if (!rootId || String(post.id).split('_')[0] !== rootId) continue;
+    const info = post.text_post_app_info;
+    for (const connection of [
+      info.self_thread?.posts,
+      info.direct_replies,
+      info.pinned_replies,
+    ])
+      if (Array.isArray(connection?.edges)) modernConnections.push(connection);
   }
   const content = root
     ? contentOf(root)
@@ -350,6 +364,36 @@ export function parseThreadsPage(html, identity) {
           title: link.title || null,
         });
   const replies = new Map();
+  const addReply = (post, threadIndex, positionInThread, parent) => {
+    if (
+      !post?.code ||
+      post.code === identity.objectId ||
+      replies.has(post.code)
+    )
+      return;
+    const media = mediaOf(post);
+    replies.set(post.code, {
+      threadIndex,
+      positionInThread,
+      id: post.pk || post.id || post.code,
+      parentId: parent?.pk || parent?.id || parent?.code || null,
+      objectId: post.code,
+      canonicalUrl: post.user?.username
+        ? `https://www.threads.com/@${post.user.username}/post/${post.code}`
+        : null,
+      type:
+        post.text_post_app_info?.is_reply === false
+          ? 'thread_root'
+          : post.user?.username === root?.user?.username
+            ? 'author_continuation'
+            : 'reply',
+      replyToAuthor: post.text_post_app_info?.reply_to_author?.username || null,
+      content: contentOf(post),
+      media,
+      transcript: transcriptOf(post, media),
+      relations: relationsOf(post),
+    });
+  };
   for (const connection of conversations)
     for (const [threadIndex, edge] of connection.edges.entries()) {
       const threadItems = edge.node?.thread_items || [];
@@ -364,44 +408,21 @@ export function parseThreadsPage(html, identity) {
           (savedPosition < 0 || positionInThread <= savedPosition)
         )
           continue;
-        if (
-          !post?.code ||
-          post.code === identity.objectId ||
-          replies.has(post.code)
-        )
-          continue;
-        const media = mediaOf(post);
         const parent = threadItems[positionInThread - 1]?.post;
-        replies.set(post.code, {
-          threadIndex,
-          positionInThread,
-          id: post.pk || post.id || post.code,
-          parentId:
-            positionInThread > 0
-              ? parent?.pk || parent?.id || parent?.code || null
-              : root?.pk || root?.id || root?.code || null,
-          objectId: post.code,
-          canonicalUrl: post.user?.username
-            ? `https://www.threads.com/@${post.user.username}/post/${post.code}`
-            : null,
-          type:
-            post.text_post_app_info?.is_reply === false
-              ? 'thread_root'
-              : post.user?.username === root?.user?.username
-                ? 'author_continuation'
-                : 'reply',
-          replyToAuthor:
-            post.text_post_app_info?.reply_to_author?.username || null,
-          content: contentOf(post),
-          media,
-          transcript: transcriptOf(post, media),
-          relations: relationsOf(post),
-        });
+        addReply(post, threadIndex, positionInThread, parent || root);
       }
     }
+  for (const [threadIndex, connection] of modernConnections.entries())
+    for (const [positionInThread, edge] of connection.edges.entries())
+      addReply(
+        edge.node?.post || edge.node,
+        threadIndex,
+        positionInThread,
+        root,
+      );
   const truncated =
     replies.size > MAX_REPLIES ||
-    conversations.some(
+    [...conversations, ...modernConnections].some(
       (connection) => connection.page_info?.has_next_page !== false,
     );
   const generic =
@@ -423,10 +444,14 @@ export function parseThreadsPage(html, identity) {
         ),
     conversation: {
       scope: 'public_thread_context',
-      state: conversations.length ? 'partial' : 'unavailable',
-      reason: conversations.length
-        ? 'Only conversation items exposed in public HTML are captured; a shared reply may include its parent and sibling replies. No authenticated pagination.'
-        : 'No public conversation connection was exposed.',
+      state:
+        conversations.length || modernConnections.length
+          ? 'partial'
+          : 'unavailable',
+      reason:
+        conversations.length || modernConnections.length
+          ? 'Only conversation items exposed in public HTML are captured; a shared reply may include its parent and sibling replies. No authenticated pagination.'
+          : 'No public conversation connection was exposed.',
       truncated,
       capturedCount: Math.min(replies.size, MAX_REPLIES),
       reportedReplyCount: root?.text_post_app_info?.direct_reply_count ?? null,
@@ -442,11 +467,12 @@ export function parseThreadsPage(html, identity) {
         .map((item) => item.pk || item.id)
         .filter(Boolean),
       profileId: profile?.pk || profile?.id || null,
-      publicConversationCount: conversations.length,
+      publicConversationCount: conversations.length + modernConnections.length,
       post: publicJson(root || null),
       profile: publicJson(profile || null),
       structured: publicJson(structured || null),
       conversations: publicJson(conversations),
+      modernConversations: publicJson(modernConnections),
     },
   };
 }
@@ -505,7 +531,20 @@ export async function enrichThreadsUrl(value, options = {}) {
     const resolved = identifyThreadsUrl(page.url);
     if (resolved && ['post', 'profile'].includes(resolved.objectType))
       identity = resolved;
-    const parsed = parseThreadsPage(page.html, identity);
+    let parsed = parseThreadsPage(page.html, identity);
+    if (
+      identity.objectType === 'post' &&
+      parsed.conversation.capturedCount === 0 &&
+      parsed.conversation.reportedReplyCount > 0
+    ) {
+      try {
+        const retryPage = await fetchPage(identity.canonicalUrl, fetchImpl);
+        const retry = parseThreadsPage(retryPage.html, identity);
+        if (retry.conversation.capturedCount > 0) parsed = retry;
+      } catch (error) {
+        warnings.push(error.message);
+      }
+    }
     identity = identifyThreadsUrl(parsed.canonicalUrl) || identity;
     sources.push({ ...parsed, source: 'public_page' });
   } catch (error) {
