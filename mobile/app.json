@@ -18,7 +18,8 @@
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Later. needs access to your personal API on this network.",
         "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to record audio for transcription."
-      }
+      },
+      "appleTeamId": "U8982BBD59"
     },
     "android": {
       "adaptiveIcon": {
@@ -33,6 +34,14 @@
     },
     "plugins": [
       [
+        "expo-build-properties",
+        {
+          "ios": {
+            "enableSceneSupport": true
+          }
+        }
+      ],
+      [
         "expo-image-picker",
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to add photos to notes.",
@@ -45,7 +54,9 @@
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to select photos for notes.",
           "savePhotosPermission": "Allow $(PRODUCT_NAME) to save images from notes to Photos.",
-          "granularPermissions": ["photo"]
+          "granularPermissions": [
+            "photo"
+          ]
         }
       ],
       [

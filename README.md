@@ -112,6 +112,11 @@ See [Physical iPhone testing](docs/phone-testing.md) for the complete setup and
 acceptance checklist. See [Voice transcription](docs/transcription.md) for both
 transcription modes.
 
+To install the latest local Release build on a connected iPhone, including the
+iOS share extension, run `npm --prefix mobile run ios:release:device`. See the
+[release install notes](docs/phone-testing.md#release-install-on-a-personal-team)
+for signing and seven-day renewal.
+
 ## Common commands
 
 ```bash

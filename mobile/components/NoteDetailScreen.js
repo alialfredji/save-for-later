@@ -378,7 +378,11 @@ export default function NoteDetailScreen({
       if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw new Error('Unsupported link');
       }
-      await Linking.openURL(parsed.toString());
+      if (Platform.OS === 'web') {
+        window.open(parsed.toString(), '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(parsed.toString());
+      }
       softHaptic();
     } catch {
       showError('Could not open link', 'This link could not be opened.');
