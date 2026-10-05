@@ -26,6 +26,8 @@ export async function buildApp({ config, db, logger = true, fetcher }: AppOption
   installErrorHandler(app);
   await app.register(cors, {
     origin: config.webOrigin || [/^http:\/\/(localhost|127\.0\.0\.1):\d+$/, /^https:\/\/tunnel-\d+\.alfredji\.com$/],
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
   });
   await app.register(rateLimit, { global: true, max: 120, timeWindow: '1 minute' });
   await app.register(multipart, { limits: { files: 1, fileSize: 25 * 1024 * 1024, fields: 0 } });

@@ -1133,6 +1133,9 @@ const EditorScreen = forwardRef(function EditorScreen(
   const localRecognitionFailedRef = useRef(false);
   const localFinalTranscriptRef = useRef([]);
   const localInterimTranscriptRef = useRef('');
+  const webRecorderRef = useRef(null);
+  const webStreamRef = useRef(null);
+  const webChunksRef = useRef([]);
   const cloudRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const canSave = Boolean(
     item || text.trim() || images.length || tags.length || tagText.trim(),
@@ -1165,6 +1168,10 @@ const EditorScreen = forwardRef(function EditorScreen(
   };
 
   const resetRecording = useCallback(() => {
+    webStreamRef.current?.getTracks().forEach((track) => track.stop());
+    webStreamRef.current = null;
+    webRecorderRef.current = null;
+    webChunksRef.current = [];
     recordingModeRef.current = null;
     recordingStartedAtRef.current = null;
     cancelingRef.current = false;
@@ -1179,7 +1186,10 @@ const EditorScreen = forwardRef(function EditorScreen(
   const insertTranscript = useCallback((transcript) => {
     const cleanTranscript = transcript.trim();
     if (!cleanTranscript) {
-      Alert.alert('No speech found', 'Try recording again and speak clearly.');
+      showEditorError(
+        'No speech found',
+        'Try recording again and speak clearly.',
+      );
       return;
     }
 
@@ -1386,8 +1396,45 @@ const EditorScreen = forwardRef(function EditorScreen(
     }
   };
 
+  const startWebRecording = async () => {
+    setRecordingMode('cloud');
+    setRecordingStatus('starting');
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+        throw new Error('Microphone recording is unavailable in this browser.');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      webStreamRef.current = stream;
+      const preferredType = ['audio/webm;codecs=opus', 'audio/mp4'].find(
+        (type) => MediaRecorder.isTypeSupported(type),
+      );
+      const recorder = new MediaRecorder(
+        stream,
+        preferredType ? { mimeType: preferredType } : undefined,
+      );
+      webChunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) webChunksRef.current.push(event.data);
+      };
+      webRecorderRef.current = recorder;
+      recorder.start();
+      recordingModeRef.current = 'cloud';
+      recordingStartedAtRef.current = Date.now();
+      setRecordingSeconds(0);
+      setRecordingStatus('recording');
+    } catch (error) {
+      resetRecording();
+      showEditorError('Could not start recording', error.message);
+    }
+  };
+
   const chooseRecordingMode = () => {
     if (recordingStatus !== 'idle') {
+      return;
+    }
+
+    if (Platform.OS === 'web') {
+      startWebRecording();
       return;
     }
 
@@ -1415,6 +1462,21 @@ const EditorScreen = forwardRef(function EditorScreen(
     }
 
     try {
+      if (Platform.OS === 'web') {
+        const recorder = webRecorderRef.current;
+        if (!recorder) throw new Error('The recording could not be read.');
+        await new Promise((resolve, reject) => {
+          recorder.onstop = resolve;
+          recorder.onerror = () => reject(new Error('The recording failed.'));
+          recorder.stop();
+        });
+        const recording = new Blob(webChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        const transcript = await transcribeAudio(recording);
+        insertTranscript(transcript);
+        return;
+      }
       await cloudRecorder.stop();
       await setAudioModeAsync({
         allowsRecording: false,
@@ -1426,13 +1488,26 @@ const EditorScreen = forwardRef(function EditorScreen(
       const transcript = await transcribeAudio(cloudRecorder.uri);
       insertTranscript(transcript);
     } catch (error) {
-      Alert.alert('Could not transcribe', error.message);
+      showEditorError('Could not transcribe', error.message);
     } finally {
       resetRecording();
     }
   };
 
   const cancelRecording = (afterCancel) => {
+    if (Platform.OS === 'web') {
+      if (
+        !window.confirm(
+          'Cancel recording? This recording will not be transcribed.',
+        )
+      )
+        return;
+      if (webRecorderRef.current?.state === 'recording')
+        webRecorderRef.current.stop();
+      resetRecording();
+      afterCancel?.();
+      return;
+    }
     Alert.alert(
       'Cancel recording?',
       'Are you sure you want to cancel this recording? It will not be transcribed.',
