@@ -30,6 +30,7 @@ import {
 } from 'expo-speech-recognition';
 import { useIncomingShare } from 'expo-sharing';
 import NoteDetailScreen from './components/NoteDetailScreen';
+import ItemQuickActions from './components/ItemQuickActions';
 import { HapticPressable as Pressable } from './components/HapticPressable';
 import {
   KeyboardAwareScrollView,
@@ -332,7 +333,17 @@ function captureByline(item) {
   return [author, ...counts].filter(Boolean).join(' · ');
 }
 
-function NotePreview({ item, listName, showList, onPress, onMore }) {
+function NotePreview({
+  item,
+  listName,
+  showList,
+  onPress,
+  onMore,
+  onMove,
+  onCopyId,
+  onDelete,
+  onOpenOriginal,
+}) {
   const styles = useThemedStyles(baseStyles);
   const { body, title } = notePresentation(item);
   const excerpt = body.startsWith(title)
@@ -417,6 +428,12 @@ function NotePreview({ item, listName, showList, onPress, onMore }) {
           color={adaptiveColor('#777773')}
         />
       </Pressable>
+      <ItemQuickActions
+        onMove={onMove}
+        onCopyId={onCopyId}
+        onDelete={onDelete}
+        onOpenOriginal={item.sourceUrl ? onOpenOriginal : undefined}
+      />
     </View>
   );
 }
@@ -488,24 +505,41 @@ function HomeScreen({
     }
   };
 
-  const confirmDeleteAction = () => {
-    const remove = async () => {
-      try {
-        await onDeleteItem(movingItem);
-        setPicker(null);
-        setFeedback('Item deleted');
-      } catch (cause) {
-        showEditorError('Could not delete', cause.message);
-      }
-    };
-    if (Platform.OS === 'web') {
-      if (window.confirm('Delete saved item? This cannot be undone.')) remove();
+  const deleteItem = async (item) => {
+    try {
+      await onDeleteItem(item);
+      setPicker(null);
+      setFeedback('Item deleted');
+    } catch (cause) {
+      showEditorError('Could not delete', cause.message);
+    }
+  };
+
+  const copyItemId = (item) => {
+    if (item.id == null) {
+      showEditorError(
+        'No item ID yet',
+        'This item must sync before it gets a database ID.',
+      );
       return;
     }
-    Alert.alert('Delete saved item?', 'This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: remove },
-    ]);
+    copyAction(String(item.id), 'Item ID copied');
+  };
+
+  const openOriginal = async (item) => {
+    try {
+      const url = new URL(item.sourceUrl);
+      if (!['http:', 'https:'].includes(url.protocol)) {
+        throw new Error('Unsupported link');
+      }
+      if (Platform.OS === 'web') {
+        window.open(url.toString(), '_blank', 'noopener,noreferrer');
+      } else {
+        await Linking.openURL(url.toString());
+      }
+    } catch (cause) {
+      showEditorError('Could not open original', cause.message);
+    }
   };
 
   return (
@@ -700,6 +734,13 @@ function HomeScreen({
                   ?.name || 'Inbox'
               }
               showList={listId === 'all'}
+              onMove={() => {
+                setMovingItem(item);
+                setPicker('move');
+              }}
+              onCopyId={() => copyItemId(item)}
+              onDelete={() => deleteItem(item)}
+              onOpenOriginal={() => openOriginal(item)}
               onMore={(value) => {
                 setMovingItem(value);
                 setPicker('actions');
@@ -795,6 +836,7 @@ function HomeScreen({
       ) : null}
       {['actions', 'move', 'itemTags'].includes(picker) && movingItem ? (
         <CollectionSheet
+          presentation="dialog"
           title={
             picker === 'move'
               ? 'Move to list'
@@ -937,16 +979,7 @@ function HomeScreen({
                     color={adaptiveColor('#52524f')}
                   />
                 }
-                onPress={() => {
-                  if (movingItem.id == null) {
-                    showEditorError(
-                      'No item ID yet',
-                      'This item must sync before it gets a database ID.',
-                    );
-                    return;
-                  }
-                  copyAction(String(movingItem.id), 'Item ID copied');
-                }}
+                onPress={() => copyItemId(movingItem)}
               />
               <Choice
                 label="Delete"
@@ -957,7 +990,7 @@ function HomeScreen({
                     color={adaptiveColor('#a63d36')}
                   />
                 }
-                onPress={confirmDeleteAction}
+                onPress={() => deleteItem(movingItem)}
               />
             </>
           )}

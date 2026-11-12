@@ -4,37 +4,39 @@ This checklist validates the Fastify/PostgreSQL migration on a real iPhone,
 including local-first behavior, authentication, cloud transcription, and archived
 media.
 
-## Release install on a Personal Team
+## Release install on the goldenglow ab team
 
 Connect and unlock the iPhone, then run from the repository root:
 
 ```bash
-npm --prefix mobile run ios:release:device
+npm run mobile:ios:release:device
 ```
 
 The script installs locked dependencies, regenerates the Expo iOS project,
 builds in Release mode, signs **both** the app and its `expo-sharing` extension,
 checks that the extension is packaged, installs the app, and launches it. It
-selects the only connected physical iPhone; pass a UDID after `--` if more than
-one is connected. The configured Personal Team is `U8982BBD59`, and both
-targets must use the `group.com.alialfredji.saveforlater` App Group. Keep the
+selects the only paired physical iPhone and checks that Xcode can connect to it;
+pass a UDID after `--` if more than one is paired. The configured goldenglow ab
+team is `63UWL8724Q`, and both targets use the
+`group.com.goldenglow.saveforlater` App Group. Keep the
 `expo-sharing` plugin enabled in `mobile/app.json`; omitting it makes the app
 launch but removes Later. from the iOS share sheet.
 
 If the phone locks during the build, installation still completes. Unlock it
 and open Later. manually.
 
-Xcode must be signed in to the Apple Account for that Personal Team when it
-needs to create or renew provisioning profiles. Free profiles expire after
-seven days; the script prints the installed profile's exact expiration. If iOS
+Xcode must be signed in to the Apple Account for the goldenglow ab team when it
+needs to create or renew provisioning profiles. The script prints the installed
+profile's exact expiration. If iOS
 blocks the first launch, trust **Ali Alfredji** in Settings > General > VPN &
 Device Management on the iPhone, then open the app again.
 
 The script never uninstalls the existing app. An update signed by a different
 team cannot replace it, and uninstalling would remove local notes. Back up the
-app data before any manual team change. A team change also requires entering
-the API token again because it is stored in the iOS Keychain. For normal
-updates with this same Personal Team, the app's local data stays in place.
+app data before the one-time move from the old Personal Team (`U8982BBD59`).
+That move also requires entering the API token again because it is stored in
+the iOS Keychain. Future updates signed by the same goldenglow ab team keep
+the app's local data in place.
 
 ## 1. Prepare the Mac
 

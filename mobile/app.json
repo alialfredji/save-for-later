@@ -19,7 +19,7 @@
         "NSLocalNetworkUsageDescription": "Later. needs access to your personal API on this network.",
         "NSMicrophoneUsageDescription": "Allow $(PRODUCT_NAME) to record audio for transcription."
       },
-      "appleTeamId": "U8982BBD59"
+      "appleTeamId": "63UWL8724Q"
     },
     "android": {
       "adaptiveIcon": {
@@ -54,9 +54,7 @@
         {
           "photosPermission": "Allow $(PRODUCT_NAME) to select photos for notes.",
           "savePhotosPermission": "Allow $(PRODUCT_NAME) to save images from notes to Photos.",
-          "granularPermissions": [
-            "photo"
-          ]
+          "granularPermissions": ["photo"]
         }
       ],
       [
@@ -75,11 +73,13 @@
       ],
       "expo-font",
       "expo-asset",
+      "./plugins/with-sharing-team",
       [
         "expo-sharing",
         {
           "ios": {
             "enabled": true,
+            "appGroupId": "group.com.goldenglow.saveforlater",
             "activationRule": {
               "supportsAttachmentsWithMaxCount": 10,
               "supportsFileWithMaxCount": 10,

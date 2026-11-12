@@ -41,6 +41,7 @@ import {
 import { adaptiveColor, useThemedStyles } from '../lib/theme';
 import { SourceIcon } from '../source-icon';
 import { HapticPressable as Pressable } from './HapticPressable';
+import ItemQuickActions from './ItemQuickActions';
 import { selectionHaptic as softHaptic, successHaptic } from '../lib/haptics';
 import {
   Choice,
@@ -502,38 +503,15 @@ export default function NoteDetailScreen({
     }
   };
 
-  const confirmDelete = () => {
+  const deleteItem = async () => {
     softHaptic();
-    const remove = async () => {
-      try {
-        await deleteSavedItem(item);
-        successHaptic();
-        onDelete(item._localId);
-      } catch (error) {
-        showError('Could not delete', error.message);
-      }
-    };
-    if (Platform.OS === 'web') {
-      if (
-        window.confirm(
-          `Delete ${model.isPersonal ? 'note' : 'saved item'}? This cannot be undone.`,
-        )
-      )
-        remove();
-      return;
+    try {
+      await deleteSavedItem(item);
+      successHaptic();
+      onDelete(item._localId);
+    } catch (error) {
+      showError('Could not delete', error.message);
     }
-    Alert.alert(
-      `Delete ${model.isPersonal ? 'note' : 'saved item'}?`,
-      'This cannot be undone.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: remove,
-        },
-      ],
-    );
   };
 
   const copyMarkdown = async () => {
@@ -1284,6 +1262,16 @@ export default function NoteDetailScreen({
         ) : null}
       </ScrollView>
 
+      <View style={styles.quickActions}>
+        <ItemQuickActions
+          onMove={() => setSheet('move')}
+          onOpenOriginal={
+            model.sourceUrl ? () => openUrl(model.sourceUrl) : undefined
+          }
+          onCopyId={copyItemId}
+          onDelete={deleteItem}
+        />
+      </View>
       <View style={[styles.dock, screenWidth < 420 && styles.compactDock]}>
         <Pressable
           accessibilityLabel={model.isPersonal ? 'Edit note' : 'Add to notes'}
@@ -1319,6 +1307,7 @@ export default function NoteDetailScreen({
 
       {sheet ? (
         <CollectionSheet
+          presentation="dialog"
           title={
             sheet === 'move'
               ? 'Move to list'
@@ -1443,7 +1432,7 @@ export default function NoteDetailScreen({
                 }
                 onPress={() => {
                   setSheet(null);
-                  confirmDelete();
+                  deleteItem();
                 }}
               />
             </>
@@ -1887,6 +1876,7 @@ const baseStyles = StyleSheet.create({
     fontWeight: '600',
   },
   issue: { color: COLORS.error, fontSize: 12, lineHeight: 18, marginTop: 18 },
+  quickActions: { paddingHorizontal: 12, backgroundColor: COLORS.background },
   dock: {
     minHeight: 70,
     flexDirection: 'row',

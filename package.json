@@ -14,6 +14,7 @@
     "db:migrate": "npm --prefix api run migrate",
     "db:logs": "docker compose --env-file api/.env -f api/docker-compose.yml logs -f api postgres",
     "mobile:ios:device": "npm --prefix mobile run ios:device",
+    "mobile:ios:release:device": "npm --prefix mobile run ios:release:device",
     "mobile:start": "npm --prefix mobile run start:dev-client"
   },
   "private": true

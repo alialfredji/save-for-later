@@ -113,9 +113,10 @@ acceptance checklist. See [Voice transcription](docs/transcription.md) for both
 transcription modes.
 
 To install the latest local Release build on a connected iPhone, including the
-iOS share extension, run `npm --prefix mobile run ios:release:device`. See the
-[release install notes](docs/phone-testing.md#release-install-on-a-personal-team)
-for signing and seven-day renewal.
+iOS share extension, run `npm run mobile:ios:release:device` from the repo root.
+The script uses the paid goldenglow ab Apple team; see the
+[release install notes](docs/phone-testing.md#release-install-on-the-goldenglow-ab-team)
+for signing and renewal.
 
 ## Common commands
 

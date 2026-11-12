@@ -20,14 +20,52 @@ const INK = () => adaptiveColor('#1d1d1f');
 const MUTED = () => adaptiveColor('#777773');
 const LINE = () => adaptiveColor('#dededb');
 
-export function CollectionSheet({ title, note, onClose, children }) {
+export function CollectionSheet({
+  title,
+  note,
+  onClose,
+  children,
+  presentation = 'sheet',
+}) {
   const styles = useThemedStyles(baseStyles);
+  const isDialog = presentation === 'dialog';
+  const content = (
+    <>
+      <View style={styles.heading}>
+        <Text accessibilityRole="header" style={styles.title}>
+          {title}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          onPress={onClose}
+          style={({ pressed }) => [styles.close, pressed && styles.pressed]}
+        >
+          <Ionicons name="close" size={22} color={INK()} />
+        </Pressable>
+      </View>
+      {note ? <Text style={styles.note}>{note}</Text> : null}
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={isDialog ? styles.dialogChoices : styles.choices}
+      >
+        {children}
+      </ScrollView>
+    </>
+  );
   return (
     <Modal
       visible
-      allowSwipeDismissal={Platform.OS === 'ios'}
-      presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
-      animationType="slide"
+      transparent={isDialog}
+      allowSwipeDismissal={!isDialog && Platform.OS === 'ios'}
+      presentationStyle={
+        isDialog
+          ? 'overFullScreen'
+          : Platform.OS === 'ios'
+            ? 'pageSheet'
+            : 'fullScreen'
+      }
+      animationType={isDialog ? 'fade' : 'slide'}
       onRequestClose={onClose}
     >
       <SafeAreaProvider>
@@ -35,29 +73,30 @@ export function CollectionSheet({ title, note, onClose, children }) {
           style={styles.keyboardWrap}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <SafeAreaView
-            edges={['top', 'right', 'bottom', 'left']}
-            style={styles.sheet}
-          >
-            <View style={styles.heading}>
-              <Text style={styles.title}>{title}</Text>
+          {isDialog ? (
+            <SafeAreaView style={styles.dialogOverlay}>
               <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Close"
+                accessible={false}
+                importantForAccessibility="no"
                 onPress={onClose}
-                style={styles.close}
+                style={styles.scrim}
+              />
+              <View
+                accessibilityViewIsModal
+                onAccessibilityEscape={onClose}
+                style={styles.dialog}
               >
-                <Ionicons name="close" size={22} color={INK()} />
-              </Pressable>
-            </View>
-            {note ? <Text style={styles.note}>{note}</Text> : null}
-            <ScrollView
-              keyboardShouldPersistTaps="handled"
-              style={styles.choices}
+                {content}
+              </View>
+            </SafeAreaView>
+          ) : (
+            <SafeAreaView
+              edges={['top', 'right', 'bottom', 'left']}
+              style={styles.sheet}
             >
-              {children}
-            </ScrollView>
-          </SafeAreaView>
+              {content}
+            </SafeAreaView>
+          )}
         </KeyboardAvoidingView>
       </SafeAreaProvider>
     </Modal>
@@ -374,6 +413,31 @@ export function PlatformPicker({ platforms, selected, onSelect, onClose }) {
 
 const baseStyles = StyleSheet.create({
   keyboardWrap: { flex: 1 },
+  dialogOverlay: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  scrim: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+  },
+  dialog: {
+    width: '100%',
+    maxWidth: 400,
+    maxHeight: '100%',
+    flexShrink: 1,
+    backgroundColor: adaptiveColor('#f7f7f5'),
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: LINE(),
+    paddingHorizontal: 20,
+    paddingTop: 6,
+    paddingBottom: 16,
+  },
+  dialogChoices: { flexGrow: 0, flexShrink: 1 },
+  pressed: { opacity: 0.6 },
   sheet: {
     flex: 1,
     backgroundColor: adaptiveColor('#f7f7f5'),
@@ -387,8 +451,8 @@ const baseStyles = StyleSheet.create({
   },
   title: { color: INK(), fontSize: 17, fontWeight: '600' },
   close: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

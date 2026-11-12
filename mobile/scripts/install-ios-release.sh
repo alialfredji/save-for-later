@@ -16,15 +16,20 @@ if [[ -z "$device_id" ]]; then
       const devices = JSON.parse(input).result.devices.filter((device) =>
         device.properties?.hardware?.deviceType === "iPhone" &&
         device.properties?.hardware?.reality === "physical" &&
-        device.properties?.connection?.state === "connected"
+        device.properties?.connection?.pairingState === "paired"
       );
       if (devices.length !== 1) {
-        console.error(`Expected one connected physical iPhone; found ${devices.length}. Pass its UDID as the first argument.`);
+        console.error(`Expected one paired physical iPhone; found ${devices.length}. Pass its UDID as the first argument.`);
         process.exit(1);
       }
       process.stdout.write(devices[0].properties.hardware.udid);
     });
   ')
+fi
+
+if ! xcrun devicectl device info details --device "$device_id" --timeout 15 >/dev/null 2>&1; then
+  echo "Cannot connect to iPhone $device_id. Unlock it, reconnect its cable, and trust this Mac." >&2
+  exit 1
 fi
 
 npm ci
