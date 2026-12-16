@@ -27,8 +27,8 @@ builds later. Groq is an external service: without its key, cloud transcription
 returns 503 while notes and links continue to work. Enable it for initial web
 dictation unless a separately verified browser speech path replaces it.
 
-Proposed public hostnames: `later.alfredji.com` for the web app and
-`later-api.alfredji.com` for the API. Confirm that neither Caddy nor a
+Proposed public hostnames: `later.zayl.dev` for the web app and
+`later-api.zayl.dev` for the API. Confirm that neither Caddy nor a
 specific DNS record already owns either hostname before applying routes. The
 existing wildcard tunnel should require no per-app DNS or cloudflared change.
 Keep the API hostname outside Cloudflare Access's interactive login flow because
@@ -126,7 +126,7 @@ needs implementation and real-browser testing before publication:
    and provide a clear sign-out/clear-local-data action. Add a restrictive CSP
    and avoid third-party scripts that could read browser state.
 4. Because web and API use separate hostnames, allow only
-   `https://later.alfredji.com` in API CORS for browser requests,
+   `https://later.zayl.dev` in API CORS for browser requests,
    including `Authorization`, `Content-Type`, `Idempotency-Key`, the CRUD
    methods, and preflight `OPTIONS`. Keep CORS separate from bearer-token
    authorization. Verify unauthenticated and foreign-origin requests cannot
@@ -135,7 +135,7 @@ needs implementation and real-browser testing before publication:
    environment with only the public production API URL. Remove stale local
    Groq/Supabase values before release, and inspect the generated bundle for
    credentials and development URLs. Publish `mobile/dist` with
-   `mac13ctl publish-static ./mobile/dist later.alfredji.com`; this
+   `mac13ctl publish-static ./mobile/dist later.zayl.dev`; this
    uses Caddy and requires no permanent Node process for the frontend. Keep
    the previous static release and route as rollback points. Verify HTTPS,
    asset paths, refresh/deep-link fallback if used, and cache headers so new
@@ -167,13 +167,13 @@ part of ordinary app deployment.
    the API. Confirm `schema_migrations` contains the expected files and that the
    API container is healthy; a successful container start alone is insufficient.
 4. Add the Caddy route with `mac13ctl route-app
-   later-api.alfredji.com <api-container-name>:3000`. The actual
+   later-api.zayl.dev <api-container-name>:3000`. The actual
    container name must match the Compose service and be reachable on
    `personal-server-edge`. Validate Caddy, then check the real public HTTPS URL
    and its certificate. No router port-forwarding or per-app tunnel change is
    needed under the documented platform topology.
 5. In the release mobile build, set only
-   `EXPO_PUBLIC_API_URL=https://later-api.alfredji.com` as a first-run
+   `EXPO_PUBLIC_API_URL=https://later-api.zayl.dev` as a first-run
    default, or enter that URL in the app's connection settings. Enter the
    production bearer token on trusted devices; the app stores it with
    `expo-secure-store`. Never bundle that token. Confirm production builds do
@@ -195,7 +195,7 @@ an update to the **existing** Fastify API container:
 
 1. Verify the API is already deployed and healthy, the actual public API
    hostname, database and media backups, and the release revision. The
-   proposed URL is `https://later-api.alfredji.com/mcp`; confirm that
+   proposed URL is `https://later-api.zayl.dev/mcp`; confirm that
    hostname and route in the live inventory rather than assuming it exists.
 2. Include the MCP route and its shared saved-item service in the reviewed API
    image. Keep PostgreSQL and media access inside that process; do not add a
@@ -342,7 +342,7 @@ formatting; export and browser tests are separate release checks below.
    links, and authenticated calls still work with the currently deployed API.
 2. Save the previous static build under ignored
    `backups/web-releases/<previous-commit>/dist` as a rollback artifact, then run
-   `mac13ctl publish-static ./mobile/dist later.alfredji.com` from the
+   `mac13ctl publish-static ./mobile/dist later.zayl.dev` from the
    working computer. The command uploads the static files, validates/reloads
    the Caddy route, and checks public HTTPS. Verify the new asset version,
    browser refresh, one authenticated save/read, and cache behavior. Do not
