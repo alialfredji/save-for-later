@@ -38,7 +38,7 @@ their own backup and rollback gates.
 
 ## Phase 1: reconcile the feature branch with current main
 
-Work in `/Users/alialfredji/dev/vibe-code/2026-mobile-api-migration`.
+Work in `~/dev/2026-mobile-api-migration`.
 
 1. Fetch the latest remote refs and confirm both worktrees remain clean.
 2. Merge `main` into `feat/api-migration`. Prefer a merge over rebasing because
@@ -164,7 +164,7 @@ worktrees are clean, and the feature branch contains current `main`.
 ## Phase 4: merge into main
 
 1. Record the pre-merge `main` commit for rollback.
-2. In `/Users/alialfredji/dev/vibe-code/2026-mobile-application`, merge with:
+2. In `~/dev/2026-mobile-application`, merge with:
 
    ```bash
    git merge --ff-only feat/api-migration

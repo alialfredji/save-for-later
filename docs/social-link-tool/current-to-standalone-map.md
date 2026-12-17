@@ -8,11 +8,11 @@ One link produces a structured extraction result, ordered media, downloadable fi
 
 An image-editing agent can download an extraction's images and pass them to its own image tool. A writing agent can obtain the transcript and combine it with the user's input. The extractor supplies source material; it does not need to implement those downstream tools.
 
-There is already a separate local project at `/Users/alialfredji/dev/projects/social-link-extractor`, containing `web/`, `server/`, `shared/`, and deployment files. Its existence was verified during this review; its current behavior was not audited. Treat it as a reuse source, not a reason to start a second all-platform build.
+There is already a separate local project at `~/dev/social-link-extractor`, containing `web/`, `server/`, `shared/`, and deployment files. Its existence was verified during this review; its current behavior was not audited. Treat it as a reuse source, not a reason to start a second all-platform build.
 
 ### Agreed direction and the other conversation
 
-The YouTube planning conversation was retrieved with `convos` (session `01a164fe-8656-74b1-9331-02f8cea5622b`) and its current plan was read at `/Users/alialfredji/dev/vibe-code/youtube-extractor/PLAN.md`. It specifies TypeScript throughout, React/Vite, shadcn/ui, npm workspaces, a Node backend, shared runtime contracts, and the official MCP TypeScript SDK. Its first tracer bullet covers YouTube videos, Shorts, Community images/carousels, captions, explicit media downloads, HTTP and MCP.
+The YouTube planning conversation was retrieved with `convos` (session `01a164fe-8656-74b1-9331-02f8cea5622b`) and its current plan was read at `~/dev/youtube-extractor/PLAN.md`. It specifies TypeScript throughout, React/Vite, shadcn/ui, npm workspaces, a Node backend, shared runtime contracts, and the official MCP TypeScript SDK. Its first tracer bullet covers YouTube videos, Shorts, Community images/carousels, captions, explicit media downloads, HTTP and MCP.
 
 Use that YouTube project as the first implementation and this document as its broader capability roadmap. This update does not edit the other conversation's plan or claim its implementation is complete. Audit/reuse older code only as needed for each slice. Do not attempt all eight platforms before proving one end to end.
 
@@ -29,7 +29,7 @@ Use that YouTube project as the first implementation and this document as its br
 | Media | Direct HTTP downloader, yt-dlp, FFmpeg; bounded jobs and temporary files |
 | Speech | Required Groq adapter using `whisper-large-v3-turbo`; optional local adapters behind the same small interface |
 | Initial storage | Temporary result/job records and files with expiry; no database, Redis or saved-link library required |
-| Hosting | Portable backend/frontend deployment, eventually on mac13 through its existing Caddy/tunnel setup; optional native host worker for Apple speech or accelerated local inference |
+| Hosting | Portable backend/frontend deployment, eventually on the server through its existing Caddy/tunnel setup; optional native host worker for Apple speech or accelerated local inference |
 
 The UI remains one extraction workspace: input, result, expandable text with copy actions, ordered media previews, individual downloads and transcript controls. Use shadcn primitives for those controls rather than building another component system. Capability parity means the same data and meaningful actions, not MCP equivalents of clipboard buttons or expand/collapse.
 
@@ -224,13 +224,13 @@ The service accepts an audio file and optional language, progress and cancellati
 | --- | --- | --- | --- |
 | **Groq Whisper Large v3 Turbo** | Straightforward cloud baseline, portable across operating systems | Published price checked 2026-10-22: **$0.04/audio hour**, with a 10-second minimum billed request. Free-tier quotas may suffice for small use but are not unlimited. Audio leaves the server. Current app route imposes 25 MB even where provider plans allow more | Required first integration |
 | **whisper.cpp** | Local Whisper inference, cross-platform, optimized for Apple Silicon; CPU operation also available | No hosted per-minute API fee; requires downloaded model files, RAM, disk and compute. macOS Metal/Core ML acceleration needs a native host process; do not assume Apple's GPU acceleration inside Linux Docker | First local candidate after baseline |
-| **Apple SpeechAnalyzer / SpeechTranscriber** | Reuse the same family of on-device speech technology used by the native iOS app | Native macOS 26+ helper with supported hardware, language assets and runtime availability checks. No per-minute speech API billing; platform-specific. The Expo/iOS module itself cannot simply be imported by Node or a Linux container | Focused mac13 feasibility check, then optional adapter |
+| **Apple SpeechAnalyzer / SpeechTranscriber** | Reuse the same family of on-device speech technology used by the native iOS app | Native macOS 26+ helper with supported hardware, language assets and runtime availability checks. No per-minute speech API billing; platform-specific. The Expo/iOS module itself cannot simply be imported by Node or a Linux container | Focused server feasibility check, then optional adapter |
 
 Sources: [Groq speech-to-text pricing, formats and limits](https://console.groq.com/docs/speech-to-text), [whisper.cpp platforms and acceleration](https://github.com/ggml-org/whisper.cpp), [Apple SpeechAnalyzer model and file-transcription explanation](https://developer.apple.com/videos/play/wwdc2025/277/), [Apple SpeechTranscriber reference](https://developer.apple.com/documentation/speech/speechtranscriber). Prices and availability can change. No accuracy/speed winner is claimed without comparing representative files on the target host.
 
 For initial configuration, support a deployment default such as `SPEECH_PROVIDER=groq` and a choice among installed/configured providers. Caption-first behavior applies regardless of that choice. Add per-request override only if needed, with the same setting in HTTP and MCP. Report configured/available/unavailable providers and reasons. A deployment configured for local-only must not silently upload audio to Groq after a local failure; cloud fallback must be explicitly enabled.
 
-The mac13 hardware, installed macOS, model/language availability and unattended native execution have **not** been checked in this review. Prove a short local-file transcription under the actual service account before selecting Apple speech. If the web backend remains containerized, use one private host-native worker managed by launchd and reachable through the existing host-service pattern. It receives bounded jobs/files from the backend; it is not another public extraction API. Keep Groq as the portable option for GitHub users, and document local-model installation separately.
+The server hardware, installed macOS, model/language availability and unattended native execution have **not** been checked in this review. Prove a short local-file transcription under the actual service account before selecting Apple speech. If the web backend remains containerized, use one private host-native worker managed by launchd and reachable through the existing host-service pattern. It receives bounded jobs/files from the backend; it is not another public extraction API. Keep Groq as the portable option for GitHub users, and document local-model installation separately.
 
 ## 6. Recommended standalone architecture
 
@@ -345,7 +345,7 @@ Build vertical slices. Every slice includes the relevant module, shared service,
 | 0. Foundation | Follow the active YouTube plan: workspace, shared schemas, server, shadcn setup, checks | Both transports use the same validated contract; web/server launch; lint/typecheck/build baseline works |
 | 1. YouTube tracer bullet | Video, Short, Community single-image/carousel; metadata, existing captions, previews, text copy, individual image/video downloads | Real web user and target MCP client obtain equivalent results and actual media bytes. Captionless state is explicit. Preserve this milestone's agreed scope |
 | 2. Missing-caption speech | Required Groq adapter, audio resolution, FFmpeg preparation/chunking, job status, cancellation, per-media transcript | A captionless video yields a transcript through both HTTP and MCP with no phone or open browser required; failures retain metadata |
-| 3. Local speech | First prove mac13 local-file feasibility; add one local provider, comparing whisper.cpp with Apple speech where supported | Same transcript contract from configured local provider; real service-account test, limits and cancellation; cloud upload remains an explicit choice |
+| 3. Local speech | First prove local-file feasibility on the server; add one local provider, comparing whisper.cpp with Apple speech where supported | Same transcript contract from configured local provider; real service-account test, limits and cancellation; cloud upload remains an explicit choice |
 | 4. Next platform | Choose one platform, for example Instagram, and add only the fields/media states it needs | Image-only, video and carousel cases work end to end on both interfaces; unsupported/private cases are clear |
 | 5. Repeat and polish | Add remaining platforms individually; selected/bulk exports and hosted setup when needed | Each added platform passes the same extraction/media/transcript parity checks; README explains Groq and optional local setup |
 

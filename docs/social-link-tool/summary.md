@@ -2,7 +2,7 @@
 
 **One job:** paste a link, press Generate, copy text or download the available assets.
 
-**Build:** one GitHub repository, one package.json and lockfile: `web/` for React + TypeScript + Vite + actual shadcn/ui components, `server/` for Fastify, `shared/` for safe schemas, and `deploy/` plus deployment instructions. Fastify serves the built UI and API together on mac13.
+**Build:** one GitHub repository, one package.json and lockfile: `web/` for React + TypeScript + Vite + actual shadcn/ui components, `server/` for Fastify, `shared/` for safe schemas, and `deploy/` plus deployment instructions. Fastify serves the built UI and API together on the server.
 
 **Reuse:** eight existing social extractors, web parsing, normalization, safe media downloading, `yt-dlp` integration, and the existing server ASR request pattern.
 
@@ -14,7 +14,7 @@
 
 **Saved links:** a compact Recent list stores links and bounded text/metadata snapshots in IndexedDB in this browser. Click a row to reopen; Open original opens the source; Regenerate refreshes the same entry and keeps the last good snapshot if it fails. Server media expires independently and can be prepared again. History is device/browser-specific; Export links transfers the list.
 
-**Build order:** contract/fixtures → extractors → media/jobs → transcripts → exports → responsive UI → live validation and private mac13 deployment.
+**Build order:** contract/fixtures → extractors → media/jobs → transcripts → exports → responsive UI → live validation and private server deployment.
 
 **Keep small:** one active result, local Recent list, temporary media, no server database, no feed, no collections, no social scheduling. Downloaded files are the durable media copy.
 

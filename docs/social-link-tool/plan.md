@@ -33,10 +33,10 @@ One input, one active result, a compact Recent list. Collections, feeds, tagging
 | ASR | Reuse the Groq Whisper HTTP integration initially, with a server-only key and bounded audio jobs. Add a local engine only if the user later needs it. Key availability and provider limits must be verified at implementation. |
 | Browser storage | IndexedDB for saved link records and bounded text/metadata snapshots; no media binaries or credentials. Small local history module, no synchronization service. |
 | Temporary server storage | Private per-job directory with `result.json`, downloaded assets and job state; atomic writes. One small in-process scheduler. No server database or Redis initially. |
-| Hosting | One Compose app on mac13 serving the frontend and API under one origin, behind the existing Caddy/Tunnel setup. GitHub stores source and CI. |
+| Hosting | One Compose app on the server serving the frontend and API under one origin, behind the existing Caddy/Tunnel setup. GitHub stores source and CI. |
 | Access | Personal access boundary through the existing server access mechanism, with backend enforcement. If an app login is needed, use a secure HttpOnly session cookie. Never ship the existing API token in the JS bundle. |
 
-GitHub Pages alone is insufficient for the server workload. Pages + mac13 API is possible, but adds cross-origin authentication/CORS and download complexity. One origin on mac13 is the simpler first deployment. Astro can work, but adds little value for this interactive utility; Next.js is also unnecessary unless a later product requirement needs it.
+GitHub Pages alone is insufficient for the server workload. Pages plus an API on the server is possible, but adds cross-origin authentication/CORS and download complexity. One origin on the server is the simpler first deployment. Astro can work, but adds little value for this interactive utility; Next.js is also unnecessary unless a later product requirement needs it.
 
 ## Proposed code shape
 
@@ -80,7 +80,7 @@ social-link-extractor/
     saved-link.ts         # versioned browser record schema
   tests/                  # extraction, history, exports, route and UI checks
     fixtures/
-  docs/deployment.md      # mac13 setup, verification, update and rollback
+  docs/deployment.md      # server setup, verification, update and rollback
   deploy/compose.yml
   Dockerfile
   .github/workflows/check.yml
@@ -121,7 +121,7 @@ History belongs to this browser/profile and site origin. It does not automatical
 7. Copy text locally from the result. Download single media via authenticated same-origin attachment endpoints. Build ZIPs on the server; never hold an entire video/archive in the phone's JS heap.
 8. Persist the safe link/snapshot in the browser. Expire server jobs/assets on a proposed 24-hour TTL with disk quotas and bounded concurrency; keep the browser record. Restart marks interrupted jobs retryable and serves completed artifacts until expiry. Exported files remain the durable media copy.
 
-Proposed initial controls: one expensive media/ASR job at a time, bounded small metadata concurrency, explicit byte/duration/download limits, one refresh attempt for expired signed media, limited retries with backoff only for transient failures. Limits are configuration and surfaced in results; exact numbers depend on mac13 capacity and provider constraints.
+Proposed initial controls: one expensive media/ASR job at a time, bounded small metadata concurrency, explicit byte/duration/download limits, one refresh attempt for expired signed media, limited retries with backoff only for transient failures. Limits are configuration and surfaced in results; exact numbers depend on the server capacity and provider constraints.
 
 ## Shared result model
 
@@ -223,14 +223,14 @@ Each task below is independently assignable after its dependencies. None is auth
 
 **Depends on:** Task 1; integrate with Tasks 2–5. **Own:** `web/` and `shared/saved-link.ts`. Use actual shadcn components for the controls in the design spec. Implement the Recent list, versioned IndexedDB store, safe snapshot persistence, deduplication, explicit regeneration, inline playback, per-asset downloads and per-block text copying. **Done when:** keyboard/paste/Enter work; phone and desktop layouts fit; source opening and individual downloads are directly reachable; history survives reload; regeneration failure preserves the prior snapshot; stale responses cannot overwrite it; quota/private-mode failures leave current extraction usable; expired media can be prepared again; all controls have accessible names/focus/status feedback.
 
-### Task 7 — Verify and deploy privately on mac13
+### Task 7 — Verify and deploy privately on the server
 
-**Depends on:** Tasks 1–6. **Own:** Docker/Compose, CI and deployment notes. Run scoped server preflight; confirm hostname, access boundary, disk limits, pinned runtime/tools and ASR configuration. GitHub publication must exclude local fixtures/content/secrets. Deploy one origin through the installed mac13 workflow, with image/config rollback point. **Done when:** health and protected public access are verified, every adapter has a recorded live success or explicit limitation, and a physical phone + desktop successfully copy text, download one image/video and open an all-images/full ZIP. Do not declare full platform parity from fixture tests alone.
+**Depends on:** Tasks 1–6. **Own:** Docker/Compose, CI and deployment notes. Run scoped server preflight; confirm hostname, access boundary, disk limits, pinned runtime/tools and ASR configuration. GitHub publication must exclude local fixtures/content/secrets. Deploy one origin through the installed server workflow, with image/config rollback point. **Done when:** health and protected public access are verified, every adapter has a recorded live success or explicit limitation, and a physical phone + desktop successfully copy text, download one image/video and open an all-images/full ZIP. Do not declare full platform parity from fixture tests alone.
 
 ## Acceptance matrix and decisions before implementation
 
 Test every supported adapter with at least a text/image case and a video case where that platform exposes one. Add a carousel, mixed-media post, document, partial comment thread, shared reply, inaccessible link, signed-URL expiry, malformed URL, malicious redirect and interrupted large download. Validate extraction, media bytes, transcript source, comment coverage and exported package independently.
 
-Default assumptions for review: one separate repository containing React and Fastify; personal use; mac13 same-origin host; browser-saved links and safe text snapshots; temporary 24-hour server media storage; eight adapters plus web; source captions plus configured Groq ASR. Product name, hostname, final limits and ASR key/provider preference can be chosen during implementation. None blocks reviewing this plan.
+Default assumptions for review: one separate repository containing React and Fastify; personal use; same-origin host on the server; browser-saved links and safe text snapshots; temporary 24-hour server media storage; eight adapters plus web; source captions plus configured Groq ASR. Product name, hostname, final limits and ASR key/provider preference can be chosen during implementation. None blocks reviewing this plan.
 
-Unresolved engineering spikes: reliable public Reddit video/gallery resolution; public Substack video/audio source resolution; broader comment pagination where source access permits; subprocess network restriction compatible with media CDNs; live performance and disk budget on mac13. These are explicit work items, not hidden behind “any link”.
+Unresolved engineering spikes: reliable public Reddit video/gallery resolution; public Substack video/audio source resolution; broader comment pagination where source access permits; subprocess network restriction compatible with media CDNs; live performance and disk budget on the server. These are explicit work items, not hidden behind “any link”.

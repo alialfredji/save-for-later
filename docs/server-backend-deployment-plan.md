@@ -1,7 +1,7 @@
-# mac13 app and backend deployment plan
+# Server app and backend deployment plan
 
 Status: planning only, 2026-09-12. No server changes have been made. The live
-mac13 inventory could not be checked from this computer: the `mac13` SSH alias
+server inventory could not be checked from this computer: the `my-server` SSH alias
 currently fails to resolve `mac-13`. Treat the hostname, shared PostgreSQL
 version, available storage, route availability, and backup state below as
 preflight checks, not verified facts.
@@ -9,7 +9,7 @@ preflight checks, not verified facts.
 ## Target architecture and scope
 
 ```text
-Browser -> HTTPS -> Cloudflare Tunnel -> mac13 Caddy -> static Expo web build
+Browser -> HTTPS -> Cloudflare Tunnel -> the server's Caddy -> static Expo web build
 Browser -> HTTPS + bearer token -> Caddy -> Fastify API:3000
 Mobile app (later) -> HTTPS + bearer token -> same API
 ChatGPT/Claude (later) -> HTTPS + OAuth -> same API `/mcp`
@@ -18,7 +18,7 @@ Fastify API -> shared PostgreSQL (private network)
             -> Groq API (web dictation)
 ```
 
-Deploy one API container, provision one database/role on mac13's existing
+Deploy one API container, provision one database/role on the server's existing
 PostgreSQL service, and publish a static Expo web export through Caddy. The API
 process already runs the media download worker and idempotency cleanup; it needs
 no separate worker, scheduler, web application server, Supabase runtime, or
@@ -40,10 +40,10 @@ authorization, and data ownership before launch.
 
 The personal MCP endpoint is a later extension of this same API container and
 hostname, described in [Personal MCP server plan](mcp-server-plan.md). The
-mac13 API is **not deployed yet**; the MCP work below is a future deployment
+server API is **not deployed yet**; the MCP work below is a future deployment
 step, not a description of live infrastructure. Test MCP first on the laptop
 through its existing temporary Cloudflare Tunnel. The laptop tunnel and the
-mac13 wildcard tunnel are distinct environments.
+server wildcard tunnel are distinct environments.
 
 The initial web release should prioritize a usable desktop/browser workflow:
 write and edit notes; record dictation and insert the transcript into a note;
@@ -55,7 +55,7 @@ separate work and is not required to deploy the web app.
 
 ## Repository work before deployment
 
-1. Add a mac13-specific Compose file at repository root, separate from
+1. Add a server-specific Compose file at repository root, separate from
    `api/docker-compose.yml`, which remains the local development stack. Give it
    a stable project name such as `save-for-later`. Build only `./api` from a
    pinned, reviewed Git commit. Run one `api` service as its existing non-root
@@ -83,7 +83,7 @@ separate work and is not required to deploy the web app.
    `@fastify/rate-limit` without a trusted-proxy setting; traffic through Caddy
    may appear to come from one proxy IP, making the 120/min global limit shared
    by all devices. Configure and test trusted proxy handling narrowly for the
-   mac13 proxy path, or deliberately document a low-traffic single-user limit.
+   server proxy path, or deliberately document a low-traffic single-user limit.
    Do not trust arbitrary client-supplied forwarding headers. Check Caddy and
    Cloudflare request-body and timeout settings against the API's 25 MB audio
    upload and roughly 70-second request timeout.
@@ -135,15 +135,15 @@ needs implementation and real-browser testing before publication:
    environment with only the public production API URL. Remove stale local
    Groq/Supabase values before release, and inspect the generated bundle for
    credentials and development URLs. Publish `mobile/dist` with
-   `mac13ctl publish-static ./mobile/dist later.zayl.dev`; this
+   `serverctl publish-static ./mobile/dist later.zayl.dev`; this
    uses Caddy and requires no permanent Node process for the frontend. Keep
    the previous static release and route as rollback points. Verify HTTPS,
    asset paths, refresh/deep-link fallback if used, and cache headers so new
    builds do not leave users on stale JavaScript.
 
-## mac13 preflight and first deployment
+## Server preflight and first deployment
 
-Use `scripts/mac13ctl.py` from the installed mac13-personal-server skill as the
+Use `scripts/serverctl.py` from the installed personal-server skill as the
 portable control command. First restore SSH resolution/connectivity,
 then run `where` and `status --json` once. Confirm both proposed hostnames are
 unused, Caddy/tunnel/PostgreSQL are healthy, PostgreSQL is compatible with the
@@ -154,19 +154,19 @@ part of ordinary app deployment.
 
 1. Record the exact Git commit, current route state (normally no route),
    PostgreSQL image digest, and a recovery point. Ensure the checked-out server
-   repository is clean. If mac13 cannot authenticate to GitHub, transfer the
+   repository is clean. If the server cannot authenticate to GitHub, transfer the
    reviewed Git ref over SSH and fast-forward to that commit; do not copy an
    uncommitted working tree. Check out under `apps/save-for-later/`.
-2. Run `mac13ctl provision-db save_for_later` once. Confirm it created a unique
+2. Run `serverctl provision-db save_for_later` once. Confirm it created a unique
    least-privilege role/database and server-side credential file without
    exposing the credential. Verify the app role can run the checked-in schema
    migration. Do not expose PostgreSQL on the Mac host or the internet.
 3. Prepare and permission the persistent media directory and secret file. Run
-   Compose validation, then `mac13ctl deploy-app save-for-later api` from the
+   Compose validation, then `serverctl deploy-app save-for-later api` from the
    server checkout. The Dockerfile currently runs SQL migrations before starting
    the API. Confirm `schema_migrations` contains the expected files and that the
    API container is healthy; a successful container start alone is insufficient.
-4. Add the Caddy route with `mac13ctl route-app
+4. Add the Caddy route with `serverctl route-app
    later-api.zayl.dev <api-container-name>:3000`. The actual
    container name must match the Compose service and be reachable on
    `personal-server-edge`. Validate Caddy, then check the real public HTTPS URL
@@ -190,7 +190,7 @@ API, while both clients continue to use the same PostgreSQL records and media.
 Use [Personal MCP server plan](mcp-server-plan.md) for the tool definitions,
 local development, client connection steps, and acceptance tests. Do not make
 the first API/web deployment depend on MCP being ready. When MCP has passed
-local tests through the laptop's bounded Cloudflare Tunnel, add it to mac13 as
+local tests through the laptop's bounded Cloudflare Tunnel, add it to the server as
 an update to the **existing** Fastify API container:
 
 1. Verify the API is already deployed and healthy, the actual public API
@@ -218,7 +218,7 @@ an update to the **existing** Fastify API container:
    extractions, or image bytes. Verify unauthorized requests cannot discover
    or invoke private tools. Check request-size limits for image upload and
    response-size limits for raw extraction.
-5. Deploy the pinned API revision with the existing mac13 Compose and Caddy
+5. Deploy the pinned API revision with the existing server Compose and Caddy
    route. Verify OAuth discovery, anonymous/invalid-token rejection, and a
    scoped read/write MCP round trip through the public hostname. Then connect
    private ChatGPT and Claude clients using the runbook in the MCP plan; no
@@ -231,7 +231,7 @@ an update to the **existing** Fastify API container:
    schema changes; do not roll back the database blindly. Re-run API/mobile
    smoke checks after rollback.
 
-MCP is ready on mac13 only when these checks pass through the verified public
+MCP is ready on the server only when these checks pass through the verified public
 URL and both remote clients can authenticate. This is a separate acceptance
 gate from the first web/API deployment described above.
 
@@ -245,7 +245,7 @@ dry-run, take a target recovery point, import, reconcile IDs/counts/tags, and
 verify representative records in the mobile UI. Keep the legacy source read-only
 for 30 days after verified cutover. Its deletion needs separate owner approval.
 
-mac13's documented daily PostgreSQL backup with 14-day local retention covers
+the server's documented daily PostgreSQL backup with 14-day local retention covers
 the new database only after verifying the backup job includes it. It does **not**
 cover the media directory, and local copies alone are not disaster recovery.
 Before treating this deployment as durable, define a paired backup generation:
@@ -265,8 +265,8 @@ the current commit, API image ID, applied migration filenames, web build, and
 route before changing anything. Run the relevant tests on that exact commit,
 then update only the affected component. Keep the previous API image and a copy
 of the previous `mobile/dist` available until the new release passes checks.
-Use `scripts/mac13ctl.py` from the installed mac13-personal-server skill for
-the mac13 commands below; it selects local or SSH execution automatically.
+Use `scripts/serverctl.py` from the installed personal-server skill for
+the server commands below; it selects local or SSH execution automatically.
 The ordinary validation commands, run from the repository root, are:
 
 ```bash
@@ -301,12 +301,12 @@ formatting; export and browser tests are separate release checks below.
 3. Before a risky or irreversible migration, verify the latest database backup
    and take a paired database/media recovery point, with an isolated restore
    check appropriate to the change. Then deploy the pinned API revision with
-   `mac13ctl deploy-app save-for-later api`. The API image runs pending SQL
+   `serverctl deploy-app save-for-later api`. The API image runs pending SQL
    migrations at startup. Confirm the expected filename appears in
    `schema_migrations`, compare pre/post schema and relevant row counts, and
-   exercise a real read and write through HTTPS. Run `mac13ctl backup` after a
+   exercise a real read and write through HTTPS. Run `serverctl backup` after a
    successful stateful change, pair it with a media snapshot as described above,
-   and confirm the new database is included. Use `mac13ctl verify-backup` after
+   and confirm the new database is included. Use `serverctl verify-backup` after
    backup-system changes or when the migration's risk calls for a restore test.
 4. If the migration fails, stop the rollout and leave or restore the old API.
    If the schema is backward-compatible, fix forward with a new migration.
@@ -322,9 +322,9 @@ formatting; export and browser tests are separate release checks below.
    the current schema if a migration is included. For a code-only update, no
    full database restore drill is needed; confirm normal backup coverage.
 2. Push the reviewed commit and fast-forward the clean server checkout under
-   `apps/save-for-later/` to that exact commit. If mac13 lacks GitHub access,
+   `apps/save-for-later/` to that exact commit. If the server lacks GitHub access,
    transfer the Git ref over SSH as in the initial deployment procedure. Record
-   the old commit and image, then run `mac13ctl deploy-app save-for-later api`.
+   the old commit and image, then run `serverctl deploy-app save-for-later api`.
    This rebuilds/restarts only the named API service, not Caddy, PostgreSQL, or
    the web site. Change the Caddy route only if the API hostname/target changes.
 3. Check container health, public `/health`, an authenticated database-backed
@@ -342,7 +342,7 @@ formatting; export and browser tests are separate release checks below.
    links, and authenticated calls still work with the currently deployed API.
 2. Save the previous static build under ignored
    `backups/web-releases/<previous-commit>/dist` as a rollback artifact, then run
-   `mac13ctl publish-static ./mobile/dist later.zayl.dev` from the
+   `serverctl publish-static ./mobile/dist later.zayl.dev` from the
    working computer. The command uploads the static files, validates/reloads
    the Caddy route, and checks public HTTPS. Verify the new asset version,
    browser refresh, one authenticated save/read, and cache behavior. Do not

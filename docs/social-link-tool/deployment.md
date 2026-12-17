@@ -30,9 +30,9 @@ The container runs as an unprivileged user. Only `/data/jobs` is writable applic
 
 Saved links live in the browser's IndexedDB, not this volume. Server backup cannot restore a cleared browser history. Include Export links / Import links; retain a stable origin across updates. Actual downloaded files live wherever the user saved them.
 
-## mac13 first deployment
+## Server first deployment
 
-Follow the installed `mac13-personal-server` skill and its current server/workflow references at deployment time. Use its portable `mac13ctl.py` entrypoint rather than inventing another server stack.
+Follow the installed `personal-server` skill and its current server/workflow references at deployment time. Use its portable `serverctl.py` entrypoint rather than inventing another server stack.
 
 1. Choose a stable hostname and app name; verify the route is unused. Inspect only relevant server status, free disk and network resources. Confirm the server checkout/image represents the reviewed commit.
 2. Build and test the image with pinned `yt-dlp`, FFmpeg and Node. Verify their versions and a bounded real media job. Configure an egress policy that permits required external sources while denying private-network access from subprocess downloads.
@@ -42,7 +42,7 @@ Follow the installed `mac13-personal-server` skill and its current server/workfl
 6. Verify `/api/health`, authenticated extraction, and denied unauthenticated access. On phone and desktop: paste a real link, copy text, play video, download a single image/video and open a ZIP.
 7. Reload to prove browser history persistence. Regenerate one record without duplication; simulate expired media and unavailable source; verify the saved snapshot survives regeneration failure. Check the cleanup boundary separately from local history.
 
-Example operation shapes, to be filled with the approved app name and hostname during implementation: `mac13ctl.py deploy-app <app-name> app` and `mac13ctl.py route-app <hostname> <service-name>:3000`. These are templates, not a claim that the app/route already exists.
+Example operation shapes, to be filled with the approved app name and hostname during implementation: `serverctl.py deploy-app <app-name> app` and `serverctl.py route-app <hostname> <service-name>:3000`. These are templates, not a claim that the app/route already exists.
 
 ## Updates and rollback
 
