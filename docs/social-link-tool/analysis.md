@@ -1,6 +1,6 @@
 # Social Link Extractor — existing logic audit
 
-Audit date: 2026-10-14. Source: `/Users/alialfredji/dev/projects/save-for-later`, HEAD `187c785` (`Fix Threads comment capture for current page data`). This is a planning audit of the working tree, not a migration or implementation. Pre-existing changes to README, phone-testing docs, mobile configuration/release scripts, package.json and mobile/plugins were left alone.
+Audit date: 2026-10-14. Source: `~/dev/save-for-later`, HEAD `187c785` (`Fix Threads comment capture for current page data`). This is a planning audit of the working tree, not a migration or implementation. Pre-existing changes to README, phone-testing docs, mobile configuration/release scripts, package.json and mobile/plugins were left alone.
 
 ## Main finding
 
@@ -88,4 +88,4 @@ Facebook, Pinterest, Bluesky and other platforms have no dedicated adapters in t
 
 [shadcn/ui supports Vite](https://ui.shadcn.com/docs/installation/vite). [Astro islands](https://docs.astro.build/en/concepts/islands/) support React interactivity, but this tool is predominantly interactive state. A React app avoids adding an Astro layer solely to host that interface. This is a design judgment, not a claim that Astro cannot implement it.
 
-The local mac13 skill describes Compose applications behind Caddy and Cloudflare Tunnel, with secrets stored on the server. This makes mac13 a suitable proposed host. Server reachability, capacity, hostname availability and installed dependencies were not checked in this planning turn.
+The local server skill describes Compose applications behind Caddy and Cloudflare Tunnel, with secrets stored on the server. This makes the server a suitable proposed host. Server reachability, capacity, hostname availability and installed dependencies were not checked in this planning turn.

@@ -4,7 +4,7 @@ Date: 2026-09-11
 
 Branch: `feat/api-migration`
 
-Worktree: `/Users/alialfredji/dev/vibe-code/2026-mobile-api-migration`
+Worktree: `~/dev/2026-mobile-api-migration`
 
 ## Result
 

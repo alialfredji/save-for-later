@@ -28,12 +28,12 @@ Created inside the user's supplied file `New File 2`, on a new page named `Link 
 
 All six boards use the Linear-inspired direction. Prototype navigation connects desktop Generate to the result, Recent to saved links, saved-result opening to the result, the separate Download options arrow to export options, and Close back to the phone result. The phone-sized Recent and Download options boards stand in for the corresponding desktop dialogs. These are Penpot shape mockups with imported Lucide SVGs; implementation will use actual shadcn components and `lucide-react`. Prototype navigation does not extract URLs, play video, copy data, change selections or download files. Example content is illustrative.
 
-[Editable tldraw document](social-link-tool-plan.tldraw), saved at `/Users/alialfredji/dev/projects/save-for-later/docs/social-link-tool/social-link-tool-plan.tldraw`.
+[Editable tldraw document](social-link-tool-plan.tldraw), saved at `~/dev/save-for-later/docs/social-link-tool/social-link-tool-plan.tldraw`.
 
 | Page | Purpose | Shapes |
 | --- | --- | ---: |
 | 01 · Product flow | Link → content → copy/download/export | 26 |
-| 02 · Architecture | Browser, mac13 service, adapters, media, ASR and files | 23 |
+| 02 · Architecture | Browser, server service, adapters, media, ASR and files | 23 |
 | 03 · Scope and build order | Reuse/build/limits and implementation sequence | 19 |
 | 04 · Browser history | Open saved text, open source, regenerate and media expiry | 26 |
 
